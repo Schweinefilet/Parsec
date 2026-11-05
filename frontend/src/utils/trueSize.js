@@ -48,17 +48,24 @@ function statKm(id, labels) {
 // — this is the geometric mean of the semi-axes that page quotes. Halley is
 // its nucleus, not its coma, which the page has no row for at all. The ISS is
 // half its 109 m truss, so that "radius" means the same thing here as it does
-// for a sphere.
+// for a sphere — and the other craft likewise, half their longest span.
 const FALLBACK_RADIUS_KM = {
-    haumea: 718,
-    halley: 5.5,
-    iss:    0.0545,
+    haumea:   718,
+    halley:   5.5,
+    iss:      0.0545,
+    tiangong: 0.028,    // ~56 m across its two long arrays
+    hubble:   0.0066,   // 13.2 m long
+    chandra:  0.0098,   // 19.5 m across its arrays
 };
 
 // Likewise for orbits: the ISS flies about 420 km up, and what this wants is
-// the distance from Earth's centre.
+// the distance from Earth's centre. Chandra's is the semi-major axis of the
+// 9,942 × 140,000 km (altitude) orbit its page quotes.
 const FALLBACK_ORBIT_KM = {
-    iss: 6791,
+    iss:      6791,
+    tiangong: 6761,
+    hubble:   6918,
+    chandra:  81_342,
 };
 
 const radiusCache = new Map();

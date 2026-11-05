@@ -68,12 +68,12 @@ describe('scene tables vs catalog', () => {
 
     it('agrees on moon orbital periods', () => {
         for (const m of MOON_DATA) {
-            if (m.id === 'iss') continue;                  // stated in minutes
             const o = getObjectById(m.id);
             const raw = statValue(o, 'Orbital Period');
             const stated = numberIn(raw);
             if (stated == null) continue;
-            const statedDays = /hour/i.test(raw) ? stated / 24
+            const statedDays = /minute/i.test(raw) ? stated / 1440
+                             : /hour/i.test(raw) ? stated / 24
                              : /year/i.test(raw) ? stated * 365.25
                              : stated;
             expect(

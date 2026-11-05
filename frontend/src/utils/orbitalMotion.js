@@ -28,7 +28,7 @@ export function targetOrbitSpeed({ hoveredMoonId, focusedMoon, focusedPlanet, mo
     if (focusedMoon) return MOON_FOCUS_ORBIT_SPEED;
     if (!focusedPlanet) return DEFAULT_ORBIT_SPEED;
 
-    // Bodies flagged noSpeedScaling (the ISS) have ultra-short periods that
+    // Bodies flagged noSpeedScaling (the spacecraft) have ultra-short periods that
     // would otherwise collapse the speed for every other moon of that planet.
     const scaled = moons.filter(m => m.parent === focusedPlanet.name && !m.noSpeedScaling);
     if (scaled.length === 0) return DEFAULT_ORBIT_SPEED;   // moonless planet
@@ -57,13 +57,47 @@ export function stepOrbitSpeed(current, target,
     return current + (target - current) * f;
 }
 
-/** Target speed for the ISS, which reacts immediately rather than easing from ~78k. */
-export function targetIssSpeed({ issMoon, focusedId, hoveredMoonId, parentFocused }) {
-    if (!issMoon) return DEFAULT_ORBIT_SPEED;
-    if (issMoon.id === focusedId) return 10;
-    if (hoveredMoonId === issMoon.id) return HOVER_ORBIT_SPEED;
-    if (parentFocused) return 667;
-    return DEFAULT_ORBIT_SPEED;
+/**
+ * Target speed for an Earth-orbiting craft (anything flagged noSpeedScaling),
+ * which reacts immediately rather than easing from the moons' ~78k.
+ *
+ * The numbers were tuned for the ISS. `speedScale` stretches them for a craft
+ * whose period is far longer — Chandra's 64-hour loop at the ISS's rate would
+ * take six minutes to go round while the Moon did it in thirty seconds.
+ */
+export function targetCraftSpeed({ craft, focusedId, hoveredMoonId, parentFocused }) {
+    if (!craft) return DEFAULT_ORBIT_SPEED;
+    const k = Number.isFinite(craft.speedScale) && craft.speedScale > 0 ? craft.speedScale : 1;
+    if (craft.id === focusedId) return 10 * k;
+    if (hoveredMoonId === craft.id) return HOVER_ORBIT_SPEED * k;
+    if (parentFocused) return 667 * k;
+    return DEFAULT_ORBIT_SPEED * k;
+}
+
+/**
+ * The eccentricity a moon is drawn with at size-progress `t`. A craft like
+ * Chandra has two: a gentler one for the compressed layout, where a real
+ * 0.8 would dip its perigee inside the low-orbit rings, and the real one at
+ * true sizes, where everything is to scale anyway.
+ */
+export function moonEccentricity(moon, t = 0) {
+    const e0 = moon.ecc ?? 0;
+    const e1 = moon.eccTrue ?? e0;
+    const e = e0 + (e1 - e0) * (Number.isFinite(t) ? t : 0);
+    return Math.max(0, Math.min(0.99, e));
+}
+
+/** Eccentric anomaly for mean anomaly M (Newton's method). */
+export function eccentricAnomaly(M, e) {
+    if (!e) return M;
+    const m = Math.atan2(Math.sin(M), Math.cos(M));   // wrap to (−π, π]
+    let E = e > 0.8 ? Math.PI * Math.sign(m || 1) : m;
+    for (let i = 0; i < 12; i++) {
+        const d = (E - e * Math.sin(E) - m) / (1 - e * Math.cos(E));
+        E -= d;
+        if (Math.abs(d) < 1e-12) break;
+    }
+    return E + (M - m);                               // put the wrapped turns back
 }
 
 /**
@@ -73,17 +107,31 @@ export function targetIssSpeed({ issMoon, focusedId, hoveredMoonId, parentFocuse
  *
  * `radiusScale` shrinks the orbit without touching its shape or phase — how
  * true sizes pull a moon system in around a planet that has just become its
- * real size. Defaults to 1, which is the drawn layout.
+ * real size. Defaults to 1, which is the drawn layout. `ecc` defaults to the
+ * moon's drawn eccentricity; pass moonEccentricity(moon, t) to follow true sizes.
  */
-export function moonOffset(moon, angle, radiusScale = 1) {
+export function moonOffset(moon, angle, radiusScale = 1, ecc = moon.ecc ?? 0) {
     if (!Number.isFinite(angle)) return { x: 0, y: 0, z: 0 };
     const incRad = (moon.inc * Math.PI) / 180;
     const r = moon.orbitR * (Number.isFinite(radiusScale) ? radiusScale : 1);
-    return {
-        x: Math.cos(angle) * r,
-        y: Math.sin(angle) * r * Math.sin(incRad),
-        z: Math.sin(angle) * r * Math.cos(incRad),
-    };
+    if (!ecc) {
+        return {
+            x: Math.cos(angle) * r,
+            y: Math.sin(angle) * r * Math.sin(incRad),
+            z: Math.sin(angle) * r * Math.cos(incRad),
+        };
+    }
+    // An ellipse with orbitR as its semi-major axis and the angle read as the
+    // mean anomaly — so it sweeps fast through perigee and dawdles at apogee
+    // the way a real orbit does — turned within its plane by the argument of
+    // perigee, then tilted exactly as the circle above is.
+    const E  = eccentricAnomaly(angle, ecc);
+    const px = r * (Math.cos(E) - ecc);
+    const py = r * Math.sqrt(1 - ecc * ecc) * Math.sin(E);
+    const w  = ((moon.peri ?? 0) * Math.PI) / 180;
+    const u  = px * Math.cos(w) - py * Math.sin(w);
+    const v  = px * Math.sin(w) + py * Math.cos(w);
+    return { x: u, y: v * Math.sin(incRad), z: v * Math.cos(incRad) };
 }
 
 /** Angle after one frame. Direction flips for retrograde moons. */

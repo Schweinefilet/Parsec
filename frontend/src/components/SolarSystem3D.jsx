@@ -14,6 +14,7 @@ import {
 } from '../utils/orbits';
 import { probeScenePos, buildProbeTrack, trackDrawCount } from '../utils/probeTracks';
 import { proceduralSurface } from '../utils/proceduralTextures';
+import { buildSpacecraft, hasSpacecraftModel } from '../utils/spacecraftModels';
 import { createSunLensflare, sunFlareScale, setSunFlareScale, setSunFlareGains } from '../utils/lensFlareTextures';
 import { createSunSurfaceMaterial, setSunSurfaceMap, createCoronaMaterial, createCoronaMesh, createSunGlare, setSunGlare } from '../utils/sunShaders';
 import { createSceneRenderer, BLOOM_LAYER, OCCLUDER_LAYER } from '../utils/sceneComposer';
@@ -29,7 +30,7 @@ import {
     assetStarted, assetFinished, assetsSceneReady, __resetAssets,
 } from '../utils/assetLoading';
 import {
-    targetOrbitSpeed, stepOrbitSpeed, targetIssSpeed,
+    targetOrbitSpeed, stepOrbitSpeed, targetCraftSpeed, moonEccentricity,
     advanceMoonAngle, moonOffset, DEFAULT_ORBIT_SPEED,
 } from '../utils/orbitalMotion';
 import { getVizMode, vizWeight, isVizSettling, VIZ_OFF, VIZ_GRID, VIZ_FIELD } from '../utils/vizMode';
@@ -2126,14 +2127,34 @@ const SolarSystem3D = ({
         });
 
         // ── Moon meshes (MOON_DATA) ────────────────────────────────────────────
-        let issOrbitMat  = null; // fades in/out with Earth focus
-        let issOrbitLine = null; // its geometry is a fixed moon.orbitR circle — see the true-sizes scaling below
-        let issMoonData  = null; // the MOON_DATA entry itself, for moonOrbitFactor()
-        let issRingMesh  = null; // billboard selection ring at ISS position
-        let issRingMat   = null;
-        // Assigned when the ISS mesh is built. The phone tier holds it back and
-        // the animate loop calls it if you actually fly there — see below.
-        let loadIssModel = null;
+        // The spacecraft (MOON_DATA entries flagged `craft`): each has an orbit
+        // path that fades in with Earth focus and a billboard finder ring that
+        // follows it. { moon, line, mat, ring, ringMat, ecc } per craft —
+        // `ecc` is the eccentricity its path geometry was last written for.
+        const craftOrbits = [];
+        // Each craft's model, loaded or built when you fly to it: the ISS's
+        // STL, the others' procedural one (spacecraftModels.js), which leaves
+        // them a plain sphere a few pixels across until then.
+        // The ISS's is assigned when its mesh is built: the phone tier holds
+        // that one back and the animate loop calls it if you actually fly
+        // there — see below.
+        const craftModelLoaders = new Map();
+
+        // Writes a craft's orbit path at radiusScale 1 for eccentricity `ecc`.
+        // Sampled evenly in eccentric anomaly rather than in time, or the
+        // 256 points would bunch at apogee and leave perigee a polygon.
+        const writeCraftOrbit = (entry, ecc) => {
+            const attr = entry.line.geometry.attributes.position;
+            const n = attr.count - 1;
+            for (let j = 0; j <= n; j++) {
+                const E = (j / n) * Math.PI * 2;
+                const o = moonOffset(entry.moon, E - ecc * Math.sin(E), 1, ecc);
+                attr.setXYZ(j, o.x, o.y, o.z);
+            }
+            attr.needsUpdate = true;
+            entry.line.geometry.computeBoundingSphere();
+            entry.ecc = ecc;
+        };
 
         MOON_DATA.forEach(moon => {
             const parentGroup = planetMeshRefs.get(moon.parent);
@@ -2229,8 +2250,8 @@ const SolarSystem3D = ({
                     moonMat.emissiveIntensity = 0;
                     moonMat.needsUpdate = true;
                 });
-            } else if (moon.id !== 'iss') {
-                // Painted surface (ISS is excluded — its sphere becomes the STL model).
+            } else if (!moon.craft) {
+                // Painted surface (spacecraft are excluded — their sphere becomes a model).
                 // Icy moons keep a faint self-glow so they stay readable against space.
                 // Queued rather than painted here — see paintSomeSurfaces. The
                 // moons are the bulk of that queue: thirty of them, and they
@@ -2276,11 +2297,11 @@ const SolarSystem3D = ({
             // direct page load focused on a moon computes its fly-in destination
             // from the hitbox's default (0,0,0) position on the first frame.
             {
-                const incR0 = moon.inc * Math.PI / 180;
+                const off0 = moonOffset(moon, moon.phase0);
                 moonMesh.position.set(
-                    parentGroup.position.x + Math.cos(moon.phase0) * moon.orbitR,
-                    parentGroup.position.y + Math.sin(moon.phase0) * moon.orbitR * Math.sin(incR0),
-                    parentGroup.position.z + Math.sin(moon.phase0) * moon.orbitR * Math.cos(incR0),
+                    parentGroup.position.x + off0.x,
+                    parentGroup.position.y + off0.y,
+                    parentGroup.position.z + off0.z,
                 );
                 hitMesh.position.copy(moonMesh.position);
             }
@@ -2294,7 +2315,7 @@ const SolarSystem3D = ({
                 // so unlike Vesta it is not dropped outright: flying to the
                 // station loads it then.
                 let issModelRequested = false;
-                loadIssModel = () => {
+                const loadIssModel = () => {
                     if (issModelRequested || !mounted) return;
                     issModelRequested = true;
                     new STLLoader().load(
@@ -2314,39 +2335,63 @@ const SolarSystem3D = ({
                         () => {},
                     );
                 };
+                craftModelLoaders.set('iss', loadIssModel);
                 if (q.heavyModels) whenIdle(() => loadIssModel());
+            }
 
-                // Orbital path ring (line loop in Earth's local space, moves with Earth)
-                const incR = moon.inc * Math.PI / 180;
-                const orbitPts = [];
-                for (let j = 0; j <= 256; j++) {
-                    const a = (j / 256) * Math.PI * 2;
-                    orbitPts.push(new THREE.Vector3(
-                        Math.cos(a) * moon.orbitR,
-                        Math.sin(a) * moon.orbitR * Math.sin(incR),
-                        Math.sin(a) * moon.orbitR * Math.cos(incR),
-                    ));
+            // ── Spacecraft extras: orbit path + finder ring ────────────────
+            if (moon.craft) {
+                if (!craftModelLoaders.has(moon.id)) {
+                    // No file to fetch — the same procedural model the catalog
+                    // viewer shows, built only once you actually fly there.
+                    // Until then it is a sphere a few pixels across at most.
+                    let built = false;
+                    craftModelLoaders.set(moon.id, () => {
+                        if (built || !mounted || !hasSpacecraftModel(moon.id)) return;
+                        built = true;
+                        const { group, geometries, materials } = buildSpacecraft(moon.id);
+                        // buildSpacecraft normalises to 4 units across; this
+                        // makes its longest span the sphere's diameter, the
+                        // same sizing the ISS model gets from its bounds.
+                        const holder = new THREE.Group();
+                        holder.scale.setScalar((moon.radius * 2) / 4);
+                        holder.add(group);
+                        moonMesh.add(holder);
+                        moonMat.visible = false;
+                        geos.push(...geometries);
+                        mats.push(...materials);
+                    });
                 }
-                const orbitLineGeo = new THREE.BufferGeometry().setFromPoints(orbitPts);
-                issOrbitMat = new THREE.LineBasicMaterial({
+
+                // Orbital path (line loop in Earth's local space, moves with
+                // Earth). Built at radiusScale 1; the line object itself is
+                // scaled for true sizes, and the points are rewritten only if
+                // the orbit's eccentricity changes with them (Chandra).
+                const orbitLineGeo = new THREE.BufferGeometry();
+                orbitLineGeo.setAttribute('position',
+                    new THREE.BufferAttribute(new Float32Array(257 * 3), 3));
+                const mat = new THREE.LineBasicMaterial({
                     color: '#7799bb', transparent: true, opacity: 0, depthWrite: false,
                 });
-                issOrbitLine = new THREE.LineLoop(orbitLineGeo, issOrbitMat);
-                issMoonData = moon;
-                parentGroup.add(issOrbitLine);
+                const line = new THREE.LineLoop(orbitLineGeo, mat);
+                parentGroup.add(line);
                 geos.push(orbitLineGeo);
-                mats.push(issOrbitMat);
+                mats.push(mat);
 
-                // Billboard selection ring (follows ISS, always faces camera)
+                // Billboard selection ring (follows the craft, always faces camera)
                 const ringGeo = new THREE.RingGeometry(0.152, 0.216, 64);
-                issRingMat  = new THREE.MeshBasicMaterial({
+                const ringMat = new THREE.MeshBasicMaterial({
                     color: '#aaccff', transparent: true, opacity: 0,
                     side: THREE.DoubleSide, depthWrite: false,
                 });
-                issRingMesh = new THREE.Mesh(ringGeo, issRingMat);
-                scene.add(issRingMesh);
+                const ring = new THREE.Mesh(ringGeo, ringMat);
+                scene.add(ring);
                 geos.push(ringGeo);
-                mats.push(issRingMat);
+                mats.push(ringMat);
+
+                const entry = { moon, line, mat, ring, ringMat, ecc: NaN };
+                writeCraftOrbit(entry, moonEccentricity(moon, sizeProgress()));
+                craftOrbits.push(entry);
             }
         });
         MOON_DATA.forEach(moon => moonAngles.set(moon.name, moon.phase0));
@@ -3011,7 +3056,7 @@ const SolarSystem3D = ({
         let meshRotSpeed = 0.002;
         let sunRotSpeed  = 0.0028;
         let liveOrbitSpeed = 2000;
-        let liveISSSpeed   = 2000; // tracked independently so hover response is immediate
+        const liveCraftSpeed = new Map(); // moon.id → speed; tracked independently so hover response is immediate
         // Target axial-tilt z-rotation per planet — lerped smoothly each frame
         const tiltTargets = new Map(); // mesh uuid → target rotation.z (radians)
 
@@ -3256,9 +3301,10 @@ const SolarSystem3D = ({
 
             // ── Detect focus changes ───────────────────────────────────────────
             if (currentFocusedId !== prevFocusedId) {
-                // Where the ISS model was held back to keep the first load small,
-                // this is the moment it is worth fetching: you are on your way.
-                if (currentFocusedId === 'iss') loadIssModel?.();
+                // Where a craft's model was held back to keep the first load
+                // small, this is the moment it is worth fetching or building:
+                // you are on your way.
+                craftModelLoaders.get(currentFocusedId)?.();
                 // Restore previous focused planet's orbit + tilt + hitbox scale
                 if (prevFocusedId) {
                     const prevMesh = planetMeshes.find(m => m.userData.id === prevFocusedId);
@@ -3339,7 +3385,7 @@ const SolarSystem3D = ({
                         // tuned separately and the flat offset pushes tiny things
                         // much too far.
                         const baseDist = newMesh.userData.id === 'sun' ? 62
-                                     : newMesh.userData.id === 'iss' ? 0.3
+                                     : MOON_DATA.some(m => m.craft && m.id === newMesh.userData.id) ? 0.3
                                      // Halley is framed by its tails, not its
                                      // nucleus: the ion tail is 17 units long
                                      // and the camera looks at the nucleus,
@@ -3678,18 +3724,17 @@ const SolarSystem3D = ({
             prevFocusedPlanetName = currentFocusedPlanetName;
             const MOON_SPEED = liveOrbitSpeed;
 
-            // The ISS tracks its own speed so hover and focus respond immediately
-            // instead of easing down from the outer moons' much larger values.
-            {
-                const issMoon = MOON_DATA.find(m => m.noSpeedScaling);
-                const parentFocused = !!issMoon && (
-                    (focusedPlanet && issMoon.parent === focusedPlanet.name) ||
-                    (focusedMoonParent && issMoon.parent === focusedMoonParent)
-                );
-                liveISSSpeed = stepOrbitSpeed(
-                    liveISSSpeed,
-                    targetIssSpeed({ issMoon, focusedId: currentFocusedId, hoveredMoonId, parentFocused }),
-                );
+            // Each spacecraft tracks its own speed so hover and focus respond
+            // immediately instead of easing down from the outer moons' much
+            // larger values.
+            for (const craft of MOON_DATA) {
+                if (!craft.noSpeedScaling) continue;
+                const parentFocused = (focusedPlanet && craft.parent === focusedPlanet.name)
+                    || (focusedMoonParent && craft.parent === focusedMoonParent);
+                liveCraftSpeed.set(craft.id, stepOrbitSpeed(
+                    liveCraftSpeed.get(craft.id) ?? DEFAULT_ORBIT_SPEED * (craft.speedScale ?? 1),
+                    targetCraftSpeed({ craft, focusedId: currentFocusedId, hoveredMoonId, parentFocused }),
+                ));
             }
 
             // Two ways of moving a moon, for two different jobs.
@@ -3745,14 +3790,15 @@ const SolarSystem3D = ({
                     if (!Number.isFinite(angle)) angle = moon.phase0;
                 } else {
                     const effectiveSpeed = moon.noSpeedScaling
-                        ? liveISSSpeed
+                        ? liveCraftSpeed.get(moon.id) ?? DEFAULT_ORBIT_SPEED
                         : parentFocused ? MOON_SPEED : DEFAULT_ORBIT_SPEED;
                     angle = advanceMoonAngle(
                         moon, moonAngles.get(moon.name) ?? moon.phase0, deltaDays, effectiveSpeed,
                     );
                 }
                 moonAngles.set(moon.name, angle);
-                const off = moonOffset(moon, angle, moonOrbitFactor(moon, sizeT));
+                const moonEcc = moon.ecc ? moonEccentricity(moon, sizeT) : 0;
+                const off = moonOffset(moon, angle, moonOrbitFactor(moon, sizeT), moonEcc);
                 const mx = parentGroup.position.x + off.x;
                 const my = parentGroup.position.y + off.y;
                 const mz = parentGroup.position.z + off.z;
@@ -3796,11 +3842,21 @@ const SolarSystem3D = ({
                         const c = trail.color;
                         for (let k = 0; k < MOON_TRAIL_REACH; k++) {
                             const a = angle - dir * MOON_TRAIL_SPAN * (1 - k / MOON_TRAIL_REACH);
-                            const ca = Math.cos(a) * r, sa = Math.sin(a) * r;
-                            posA.setXYZ(k,
-                                parentGroup.position.x + ca,
-                                parentGroup.position.y + sa * iSin,
-                                parentGroup.position.z + sa * iCos);
+                            if (moonEcc) {
+                                // An ellipse has no cheap inline form; Chandra
+                                // is the only one, so the allocation is fine.
+                                const o = moonOffset(moon, a, rf, moonEcc);
+                                posA.setXYZ(k,
+                                    parentGroup.position.x + o.x,
+                                    parentGroup.position.y + o.y,
+                                    parentGroup.position.z + o.z);
+                            } else {
+                                const ca = Math.cos(a) * r, sa = Math.sin(a) * r;
+                                posA.setXYZ(k,
+                                    parentGroup.position.x + ca,
+                                    parentGroup.position.y + sa * iSin,
+                                    parentGroup.position.z + sa * iCos);
+                            }
                             // Quadratic taper, matching the planet trails.
                             const fade = k / MOON_TRAIL_REACH;
                             const eased = fade * fade;
@@ -3817,41 +3873,47 @@ const SolarSystem3D = ({
                 }
             });
 
-            // ── ISS orbit ring + billboard selection ring ─────────────────────
-            const earthFocused = currentFocusedId === 'earth'
-                || (moonFocused && focusedMoonParent === 'Earth');
-            const issHovered   = hoveredMoonId === 'iss';
-            const issFocused   = currentFocusedId === 'iss';
+            // ── Spacecraft orbit paths + billboard finder rings ───────────────
+            for (const c of craftOrbits) {
+                const { moon } = c;
+                const parentFocused = currentFocusedId === PLANETS.find(p => p.name === moon.parent)?.id
+                    || (moonFocused && focusedMoonParent === moon.parent);
+                const hovered = hoveredMoonId === moon.id;
+                const focused = currentFocusedId === moon.id;
 
-            if (issOrbitMat) {
-                const tgt = (earthFocused || issFocused) ? 0.35 : 0;
-                issOrbitMat.opacity += (tgt - issOrbitMat.opacity) * ease(0.08);
-                // Its geometry is a fixed moon.orbitR circle, built once at
-                // creation — never rebuilt for true sizes the way a body's
-                // own drawn radius is. Scaling the line object itself by the
-                // same factor its own orbital *position* already uses keeps
-                // the ring honestly sized instead of a fixed compressed-mode
-                // circle that's comically huge once everything else has
-                // shrunk to true proportions.
-                if (issOrbitLine && issMoonData) {
-                    issOrbitLine.scale.setScalar(moonOrbitFactor(issMoonData, sizeT));
+                // The one you are pointing at or flying with stands out a
+                // little from the others — four rings round one planet are
+                // otherwise hard to tell apart.
+                const lineTgt = (focused || hovered) ? 0.6 : parentFocused ? 0.35 : 0;
+                c.mat.opacity += (lineTgt - c.mat.opacity) * ease(0.08);
+                // Its geometry is built at radiusScale 1, never rebuilt for
+                // true sizes the way a body's own drawn radius is. Scaling
+                // the line object itself by the same factor its own orbital
+                // *position* already uses keeps the ring honestly sized
+                // instead of a fixed compressed-mode circle that's comically
+                // huge once everything else has shrunk to true proportions.
+                c.line.scale.setScalar(moonOrbitFactor(moon, sizeT));
+                // Chandra's shape changes with true sizes too — only then, and
+                // only while it is visible, are its points rewritten.
+                if (moon.ecc && c.mat.opacity > 0.004) {
+                    const e = moonEccentricity(moon, sizeT);
+                    if (Math.abs(e - c.ecc) > 1e-4) writeCraftOrbit(c, e);
                 }
-            }
-            if (issRingMesh && issRingMat) {
-                const issMesh = moonMeshRefs.get('ISS');
-                if (issMesh) {
-                    issRingMesh.position.copy(issMesh.position);
-                    issRingMesh.quaternion.copy(camera.quaternion);
+
+                const craftMesh = moonMeshRefs.get(moon.name);
+                if (craftMesh) {
+                    c.ring.position.copy(craftMesh.position);
+                    c.ring.quaternion.copy(camera.quaternion);
                 }
                 // Same fixed-geometry issue as the orbit line above, but more
                 // visible: a flat RingGeometry(0.152, 0.216) built once, never
                 // rescaled — at true sizes it dwarfed Earth, the Moon and the
-                // ISS model it's meant to merely highlight. Scaled by the same
-                // factor the ISS mesh's own drawn radius already uses, so the
+                // craft it's meant to merely highlight. Scaled by the same
+                // factor the craft's own drawn radius already uses, so the
                 // selection ring stays sized *relative to what it's selecting*.
-                issRingMesh.scale.setScalar(bodyScaleFactor('iss', sizeT));
-                const tgt = issFocused ? 0 : issHovered ? 0.92 : earthFocused ? 0.42 : 0;
-                issRingMat.opacity += (tgt - issRingMat.opacity) * ease(0.1);
+                c.ring.scale.setScalar(bodyScaleFactor(moon.id, sizeT));
+                const ringTgt = focused ? 0 : hovered ? 0.92 : parentFocused ? 0.42 : 0;
+                c.ringMat.opacity += (ringTgt - c.ringMat.opacity) * ease(0.1);
             }
 
             // ── Small body positions (updated every frame; orbits are slow) ───
@@ -4579,10 +4641,10 @@ const SolarSystem3D = ({
                     }
                 }
 
-                // The ISS orbit ring fades up on Earth focus, and a white
-                // circle round the planet is the one thing in this frame the
-                // globe has no answer for.
-                if (issOrbitMat) issOrbitMat.opacity *= Math.max(0, 1 - deltaSec * 6);
+                // The spacecraft orbit rings fade up on Earth focus, and a
+                // white circle round the planet is the one thing in this
+                // frame the globe has no answer for.
+                for (const c of craftOrbits) c.mat.opacity *= Math.max(0, 1 - deltaSec * 6);
             }
 
             // Cheap, but there is no need to re-measure forty hitboxes every

@@ -16,6 +16,43 @@ Every release is a commit titled with its version. The version in
 
 ---
 
+## 6.0.1
+
+**Tiangong, Hubble and Chandra join the ISS round Earth.** Focus Earth and
+four craft now orbit it, not one. Each is drawn the way the ISS always has
+been: an orbit path that fades in with Earth focus, a billboard finder ring
+that follows the craft, a label, and a click that flies you there. Their
+real size is a rounding error next to a pixel, so none of them adds a file.
+Flying to one builds the same procedural model the catalog's spacecraft
+viewer already shows (`utils/spacecraftModels.js`), because the camera lands
+close enough that a grey sphere would be what you saw.
+
+The ISS-only code in `SolarSystem3D.jsx` (`issOrbitMat`, `issRingMesh`,
+`liveISSSpeed`, `loadIssModel`) is now generic over `MOON_DATA` entries
+flagged `craft`. Each craft keeps its own orbit speed, so hovering one slows
+that one immediately; `targetIssSpeed` became `targetCraftSpeed`, with a
+`speedScale` for Chandra, whose 64-hour orbit at the ISS's rate would have
+gone round slower than the Moon. The low-orbit rings keep their true order
+(Tiangong 390 km, ISS 408 km, Hubble 547 km) and are spread just enough to
+read as three rings. The one you hover or fly with brightens a little, since
+four rings round one planet are otherwise hard to tell apart.
+
+Chandra is the first elliptical orbit in `MOON_DATA`. `moonOffset()` now
+takes an eccentricity and an argument of perigee and solves Kepler's equation
+for it, so the angle the render loop integrates is the mean anomaly and
+Chandra sweeps fast through perigee and slowly at apogee, as a real orbit
+does. Its real e ≈ 0.80 would put perigee inside the low-orbit rings in the
+compressed layout, so it is drawn at 0.55 there and eases to 0.80 at true
+sizes. The orbit path is sampled evenly in eccentric anomaly, so perigee
+isn't left as a polygon, and is rewritten only while that shape is changing.
+True-size radii and orbits for the three come from `FALLBACK_*_KM` in
+`trueSize.js`, since their catalog pages quote altitudes rather than a
+semi-major axis.
+
+The moon-period consistency test now reads periods stated in minutes rather
+than skipping the ISS, so it checks Hubble and Tiangong as well.
+---
+
 ## 6.0.0
 
 **The exotic objects make this a new major version.** No code changes in

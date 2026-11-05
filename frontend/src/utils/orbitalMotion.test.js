@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
-    targetOrbitSpeed, stepOrbitSpeed, targetIssSpeed,
-    advanceMoonAngle, moonOffset,
+    targetOrbitSpeed, stepOrbitSpeed, targetCraftSpeed,
+    advanceMoonAngle, moonOffset, moonEccentricity, eccentricAnomaly,
     DEFAULT_ORBIT_SPEED, HOVER_ORBIT_SPEED, MOON_FOCUS_ORBIT_SPEED,
 } from './orbitalMotion';
 
@@ -100,19 +100,28 @@ describe('stepOrbitSpeed', () => {
     });
 });
 
-describe('targetIssSpeed', () => {
+describe('targetCraftSpeed', () => {
     const iss = MOONS[1];
-    it('is slowest when the ISS is focused', () => {
-        expect(targetIssSpeed({ issMoon: iss, focusedId: 'iss' })).toBe(10);
+    it('is slowest when the craft is focused', () => {
+        expect(targetCraftSpeed({ craft: iss, focusedId: 'iss' })).toBe(10);
     });
     it('slows on hover', () => {
-        expect(targetIssSpeed({ issMoon: iss, hoveredMoonId: 'iss' })).toBe(HOVER_ORBIT_SPEED);
+        expect(targetCraftSpeed({ craft: iss, hoveredMoonId: 'iss' })).toBe(HOVER_ORBIT_SPEED);
     });
     it('is moderate when Earth is focused', () => {
-        expect(targetIssSpeed({ issMoon: iss, parentFocused: true })).toBe(667);
+        expect(targetCraftSpeed({ craft: iss, parentFocused: true })).toBe(667);
     });
-    it('defaults with no ISS in the table', () => {
-        expect(targetIssSpeed({ issMoon: null })).toBe(DEFAULT_ORBIT_SPEED);
+    it('defaults with no craft', () => {
+        expect(targetCraftSpeed({ craft: null })).toBe(DEFAULT_ORBIT_SPEED);
+    });
+    it('stretches every target by speedScale', () => {
+        const slow = { ...iss, id: 'chandra', speedScale: 17 };
+        expect(targetCraftSpeed({ craft: slow, parentFocused: true })).toBe(667 * 17);
+        expect(targetCraftSpeed({ craft: slow, focusedId: 'chandra' })).toBe(170);
+    });
+    it('ignores a nonsense speedScale', () => {
+        expect(targetCraftSpeed({ craft: { ...iss, speedScale: NaN }, parentFocused: true })).toBe(667);
+        expect(targetCraftSpeed({ craft: { ...iss, speedScale: -2 }, parentFocused: true })).toBe(667);
     });
 });
 
@@ -155,5 +164,52 @@ describe('moonOffset', () => {
                 expect(Number.isFinite(p.x) && Number.isFinite(p.y) && Number.isFinite(p.z)).toBe(true);
             }
         }
+    });
+});
+
+describe('elliptical orbits', () => {
+    const chandra = { id: 'chandra', orbitR: 8, inc: 28.5, peri: 250, ecc: 0.55, eccTrue: 0.8 };
+
+    it('solves Kepler\'s equation', () => {
+        for (const e of [0.1, 0.55, 0.8, 0.95]) {
+            for (let M = -7; M < 7; M += 0.37) {
+                const E = eccentricAnomaly(M, e);
+                expect(E - e * Math.sin(E)).toBeCloseTo(M, 9);
+            }
+        }
+    });
+
+    it('puts perigee and apogee at a(1 − e) and a(1 + e)', () => {
+        const peri = moonOffset(chandra, 0);
+        const apo  = moonOffset(chandra, Math.PI);
+        expect(Math.hypot(peri.x, peri.y, peri.z)).toBeCloseTo(8 * 0.45, 6);
+        expect(Math.hypot(apo.x, apo.y, apo.z)).toBeCloseTo(8 * 1.55, 6);
+    });
+
+    it('is the circle exactly when the eccentricity is zero', () => {
+        const circ = MOONS[0];
+        for (let a = 0; a < 6; a += 0.5) {
+            const p = moonOffset(circ, a, 1, 0);
+            const q = moonOffset({ ...circ, ecc: 1e-12 }, a);
+            expect(q.x).toBeCloseTo(p.x, 6);
+            expect(q.y).toBeCloseTo(p.y, 6);
+            expect(q.z).toBeCloseTo(p.z, 6);
+        }
+    });
+
+    it('stays in the inclined plane', () => {
+        const n = [0, Math.cos((28.5 * Math.PI) / 180), -Math.sin((28.5 * Math.PI) / 180)];
+        for (let a = 0; a < 6; a += 0.4) {
+            const p = moonOffset(chandra, a);
+            expect(p.x * n[0] + p.y * n[1] + p.z * n[2]).toBeCloseTo(0, 9);
+        }
+    });
+
+    it('eases from the drawn eccentricity to the true one', () => {
+        expect(moonEccentricity(chandra, 0)).toBe(0.55);
+        expect(moonEccentricity(chandra, 1)).toBeCloseTo(0.8, 12);
+        expect(moonEccentricity(chandra, 0.5)).toBeCloseTo(0.675, 12);
+        expect(moonEccentricity(MOONS[0], 1)).toBe(0);
+        expect(moonEccentricity(chandra, NaN)).toBe(0.55);
     });
 });

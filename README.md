@@ -1052,6 +1052,15 @@ small body gets anyway. A sphere is the wrong shape for the ISS, so that model
 is fetched the moment you focus it instead. Everywhere else both load during
 idle time rather than blocking the first frame.
 
+The other craft orbiting Earth in the scene (Tiangong, Hubble, Chandra) have
+no file at all: they are `MOON_DATA` entries flagged `craft`, drawn as an
+orbit path and a finder ring, and the procedural model the catalog viewer
+uses (`utils/spacecraftModels.js`) is built into the scene only when you focus
+one. Chandra is the one elliptical orbit in `MOON_DATA` (`ecc`, `eccTrue`,
+`peri`; `moonOffset()` solves Kepler's equation for it): rounder in the
+compressed layout, where its real e ≈ 0.8 would dip perigee inside the
+low-orbit rings, easing to the real shape at true sizes.
+
 `src/data/landPoints.json` is the odd one out: 15,840 coastline and interior
 points sampled from Natural Earth (public domain), which the ISS tracker uses
 to name the nearest country. It is loaded with a dynamic `import()` so it lands
