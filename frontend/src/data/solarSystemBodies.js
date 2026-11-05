@@ -81,13 +81,31 @@ export const SMALL_BODY_TEXTURES = {
     ceres: 'ceres.jpg',
 };
 
-// 23 natural satellites + ISS — id matches objectCatalog (null = no detail page)
+// 23 natural satellites + four spacecraft — id matches objectCatalog (null = no detail page)
 // noSpeedScaling: true → excluded from the minP orbit-speed calculation so fast
 // short-period bodies don't slow down all other moons; capped at speed 2000.
+// craft: true → drawn as an orbit path and a finder ring rather than a body
+// (the craft itself is far smaller than a pixel until you fly to it).
+// ecc / eccTrue / peri → an elliptical orbit: drawn eccentricity, the real one
+// it eases to at true sizes, and the argument of perigee in degrees.
+// speedScale → stretches the craft speed targets (orbitalMotion.js) for a
+// craft whose period is much longer than low orbit's ninety minutes.
 export const MOON_DATA = [
     // Earth
     { id: 'luna',      name: 'Moon',      parent: 'Earth',   orbitR: 14,  radius: 0.41, color: '#c8c8c8', period: 27.321,  phase0: 2.35, inc: 5.1,   retrograde: false },
-    { id: 'iss',       name: 'ISS',       parent: 'Earth',   orbitR: 2.8, radius: 0.036, hitRadius: 0.18, color: '#c0c8d0', period: 0.0642,  phase0: 1.0,  inc: 51.6,  retrograde: false, noSpeedScaling: true },
+    // Earth-orbiting spacecraft. The three low-orbit rings are a few hundred
+    // km apart in reality, so they keep their true order (Tiangong, ISS,
+    // Hubble) and are spread just far enough to read as separate rings.
+    { id: 'tiangong',  name: 'Tiangong',  parent: 'Earth',   orbitR: 2.6, radius: 0.036, hitRadius: 0.18, color: '#c0c8d0', period: 0.0639,  phase0: 3.4,  inc: 41.5,  retrograde: false, noSpeedScaling: true, craft: true },
+    { id: 'iss',       name: 'ISS',       parent: 'Earth',   orbitR: 2.8, radius: 0.036, hitRadius: 0.18, color: '#c0c8d0', period: 0.0642,  phase0: 1.0,  inc: 51.6,  retrograde: false, noSpeedScaling: true, craft: true },
+    { id: 'hubble',    name: 'Hubble',    parent: 'Earth',   orbitR: 3.1, radius: 0.036, hitRadius: 0.18, color: '#c0c8d0', period: 0.0660,  phase0: 5.0,  inc: 28.5,  retrograde: false, noSpeedScaling: true, craft: true },
+    // Chandra's real orbit (16,300 × 146,400 km from Earth's centre, e ≈ 0.80)
+    // would put its perigee inside the low-orbit rings in the compressed
+    // layout, so it is drawn rounder there and eases to the real shape at
+    // true sizes. The argument of perigee drifts over the years and is
+    // illustrative rather than current.
+    { id: 'chandra',   name: 'Chandra',   parent: 'Earth',   orbitR: 8.2, radius: 0.036, hitRadius: 0.18, color: '#c0c8d0', period: 2.67,    phase0: 2.2,  inc: 28.5,  retrograde: false, noSpeedScaling: true, craft: true,
+      ecc: 0.55, eccTrue: 0.80, peri: 250, speedScale: 17 },
     // Mars
     { id: 'phobos',    name: 'Phobos',    parent: 'Mars',    orbitR: 5,   radius: 0.15, color: '#9b8e83', period: 0.319,   phase0: 1.20, inc: 1.1,   retrograde: false },
     { id: 'deimos',    name: 'Deimos',    parent: 'Mars',    orbitR: 8,   radius: 0.14, color: '#b7ada6', period: 1.262,   phase0: 3.70, inc: 1.8,   retrograde: false },
@@ -156,7 +174,8 @@ export const SMALL_BODIES = [
  * rather than a painted map.
  */
 export function isSurfacePainted(id) {
-    if (['vesta', 'halley', 'sun', 'iss'].includes(id)) return false;
+    if (['vesta', 'halley', 'sun'].includes(id)) return false;
+    if (MOON_DATA.some(m => m.id === id && m.craft)) return false;
     if (PLANETS.some(p => p.id === id)) return !PLANET_TEXTURES.has(id);
     if (MOON_DATA.some(m => m.id === id)) return !MOON_TEXTURES[id];
     if (SMALL_BODIES.some(b => b.id === id)) return !SMALL_BODY_TEXTURES[id];
