@@ -14,6 +14,9 @@
 // Units are AU and days. The /exotic shader (exoticShaders.js PINWHEEL_FRAG)
 // mirrors shockHalfAngle's output (as a uniform), coneAxis and dustDensity.
 
+/** The dust's clumps repeat after this many orbits (utils/exoticBake.js paints them), so the clock wraps there. */
+export const CLUMP_PERIODS = 8;
+
 /** Measured: Tuthill et al. (2008) unless noted. */
 export const WR104 = {
     periodDays: 241.5,

@@ -368,7 +368,7 @@ export const en = {
         perf: '{fps} fps · {mp} megapixels',
         credit: 'After James, von Tunzelmann, Franklin & Thorne (2015), the paper behind the film’s renders. 1 M is one gravitational radius, about 1 AU for a hole of 100 million suns.',
         desktopTitle: 'Built for a computer',
-        desktopBody: 'Every pixel here follows a ray of light through curved spacetime, hundreds of steps each, many times a second. A phone will run hot and slow.',
+        desktopBody: 'Every pixel here follows a ray of light through curved spacetime, dozens of steps each, many times a second. A phone will run hot and slow.',
         runAnyway: 'Run it anyway',
         lostTitle: 'The graphics card gave up',
         lostBody: 'That quality setting was more than this GPU would take. Try one step lower.',
@@ -390,7 +390,7 @@ export const en = {
         settings: 'Scene settings',
         settingsClose: 'Close scene settings',
         hintSettings: 'Shots, settings and render quality',
-        desktopBody: 'Every pixel here follows its own ray of light, hundreds of steps each, many times a second. A phone will run hot and slow.',
+        desktopBody: 'Every pixel here follows its own ray of light, dozens of steps each, many times a second. A phone will run hot and slow.',
         wormhole: {
             title: 'Wormhole',
             tagline: 'A tunnel to another universe, in the shape Interstellar gave its own',

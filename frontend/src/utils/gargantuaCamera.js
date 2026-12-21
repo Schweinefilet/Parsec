@@ -11,16 +11,17 @@ import { FILM_SPIN, MAX_SPIN } from './kerr';
 const DEG = Math.PI / 180;
 
 /**
- * How hard the GPU works. `stepScale` sets the integration step (smaller is
- * finer), `maxSteps` how far a ray may go before it is given up on, `scale`
+ * How hard the GPU works. `stepScale` sets the integration step, in radians of
+ * the ray's sweep round the hole (smaller is finer; at "high" the error is
+ * already well under a pixel), `maxSteps` how far a ray may go before it is given up on, `scale`
  * the trace resolution against the screen's own pixels. Ultra and above are
  * meant to hurt: this page is the one place on the site that is built to.
  */
 export const QUALITY = {
-    balanced: { stepScale: 0.06, maxSteps: 360, scale: 0.75 },
-    high: { stepScale: 0.035, maxSteps: 720, scale: 1 },
-    ultra: { stepScale: 0.022, maxSteps: 1300, scale: 1.25 },
-    absurd: { stepScale: 0.013, maxSteps: 2800, scale: 2 },
+    balanced: { stepScale: 0.26, maxSteps: 360, scale: 0.75 },
+    high: { stepScale: 0.17, maxSteps: 720, scale: 1 },
+    ultra: { stepScale: 0.1, maxSteps: 1300, scale: 1.25 },
+    absurd: { stepScale: 0.06, maxSteps: 2800, scale: 2 },
 };
 export const QUALITY_ORDER = ['balanced', 'high', 'ultra', 'absurd'];
 export const DEFAULT_QUALITY = 'high';

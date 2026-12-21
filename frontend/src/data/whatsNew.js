@@ -14,6 +14,7 @@ export const WHATS_NEW = [
     {
         version: '6.0',
         changes: [
+            'The exotic objects run several times faster, so Gargantua, the wormhole, the merging black holes, the torn-apart star and WR 104 all move far more smoothly at the same sharpness.',
             'Earth has company: Tiangong, Hubble and the Chandra X-ray Observatory now orbit it alongside the ISS. Focus Earth to see their paths, with Chandra on its long, looping orbit a third of the way to the Moon, and click one to fly up to it.',
             'Version 6: beyond the solar system. The exotic objects page, behind the atom icon in the header, is now a part of the site in its own right: Gargantua, a wormhole, two black holes merging, a star torn apart by a black hole and WR 104’s spiral of dust, each drawn ray by ray from real physics.',
         ],

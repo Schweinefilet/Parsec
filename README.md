@@ -737,13 +737,21 @@ it hides the shadow. The "As physics has it" shot puts them back.
   `kerr.test.js` pins the integrator against the closed-form answers: a 3√3 M
   shadow without spin, the prograde and retrograde capture edges with it, the
   4M/b weak-field bend, and an analytic-versus-finite-difference check of the
-  force term.
-- **The shader** (`utils/gargantuaShaders.js`). `rayDeriv` there is
-  `rayDerivative` in `kerr.js`, line for line: change one, change the other.
-  Along a ray it adds the disk at each crossing of the equatorial plane
+  force term. The page itself traces a second form of the same rays, also in
+  `kerr.js` (`traceMino` and the functions round it): Carter's constant
+  separates the radius from the angles, and in Mino time what is left is two
+  smooth oscillators, for w = 1/r and for the unit direction, plus a twist
+  angle for the frame dragging. A step is a fixed angle of sweep, infinity is
+  just w = 0, and a ray needs about 40 steps where the first form needs
+  hundreds. The tests hold it to the first form, which stays as the
+  reference and still runs the stashed neutron star.
+- **The shader** (`utils/gargantuaShaders.js`). `MINO_GLSL` there is
+  `launchMino`, `minoForce` and `minoStep` in `kerr.js`: change one, change the
+  other. Along a ray it adds the disk at each crossing of the equatorial plane
   (weighted by what earlier crossings already blocked), the glow off the
   disk's faces (a Gaussian layer integrated exactly across each step, since a
-  point sample bands), Miller's planet if it is on, and the procedural sky if
+  point sample bands; crossings are found on a cubic through each step's ends,
+  since the steps are long), Miller's planet if it is on, and the procedural sky if
   the ray escapes. Nothing is a painted effect: the arch over the top, the
   thin ring below the shadow and the smeared stars are all the rays bending.
 - **Colour** (`utils/blackbody.js`). Planck's law integrated against the CIE
@@ -798,7 +806,7 @@ physics module that its tests hold to closed-form answers, the way `kerr.js`
 is. They share Gargantua's noise, blackbody lookup, procedural sky, bloom,
 film curve, quality levels, phone warning and drop-a-level-on-context-loss
 behaviour. One page with a picker rather than a route each, so they are one
-lazy chunk with Gargantua (about 48 KB gzipped); switching object remounts
+lazy chunk with Gargantua (about 54 KB gzipped); switching object remounts
 the renderer, not the page. `/exotic` alone opens Gargantua.
 
 The neutron star and the Roche binary are **stashed**: built and tested, but
@@ -809,9 +817,10 @@ built.
 
 - **Wormhole** (`utils/wormhole.js`). The Ellis metric, the massless limit of
   the wormhole James et al. built for *Interstellar* (Am. J. Phys. 83, 2015).
-  Every ray stays in one plane through the throat, so it is integrated in 2D,
-  (ℓ, φ, p_ℓ) with the angular momentum conserved, and turned back into a 3D
-  direction at the end. Rays that end at ℓ < 0 sample a second universe: a
+  Every ray stays in one plane through the throat, and with ℓ = b tan α its
+  path there is a pendulum's, α'' = h² sin α cos α, stepped in the sweep angle
+  and turned back into a 3D direction at the end. Infinity is α = ±π/2, so a
+  ray takes about 20 steps (`tracePendulum`). Rays that end at ℓ < 0 sample a second universe: a
   rose-and-teal nebula sky with a spiral galaxy behind the throat. The tests
   pin the sweep round the throat to its closed forms, 2K(b/h) for rays that
   turn back and 2(h/b)K(h/b) for rays that go through. "Go through" flies
@@ -842,7 +851,8 @@ built.
   −3m h² x / r⁵, the force under which a ray's path is exactly a
   Schwarzschild null geodesic (u'' + u = 3mu²), and the two pulls are added.
   The tests check a lone hole against the 3√3 m shadow, the photon sphere
-  and the 4m/b + 15πm²/4b² bend, and the pair against symmetry. The orbit
+  and the 4m/b + 15πm²/4b² bend, and the pair against symmetry. The step is a
+  fraction of the distance to the nearer hole, with no upper limit. The orbit
   shrinks by Peters (1964) and merges at 2.6 M into a 0.95 M remnant; the
   readouts are scaled to a 65-sun pair, like GW150914.
 - **Roche lobe overflow** (`utils/roche.js`). Flat-space ray marching: at the
@@ -905,7 +915,9 @@ built.
   drawn as its 2.2 µm glow (Planck at 6540 K / T), log-stretched into the
   black-red-white false colour infrared images are shown in, clumped by
   noise fixed to each parcel's departure time and angle round the cone so the
-  clumps fly out with it. Marched, sphere-traced through the gap between turns
+  clumps fly out with it (that noise is a baked texture, so the clock wraps
+  after `CLUMP_PERIODS` orbits, where it repeats). Marched only where the ray
+  is inside the dust's wedge, sphere-traced through the gap between turns
   with the spiral's own winding rate as the speed limit. The tests pin the
   wind speed, the spacing, the cone fit, the dust's position against
   `spiralCrossings` and the pattern's rotation once per orbit. The stars'
@@ -955,8 +967,8 @@ built.
   particles are drawn into a log-polar float texture over the plane
   (`debrisRaster.js`: Σ, ΣT, Σv per texel, the chains as soft capsules,
   ring gas as arcs of its own circle; its tests pin mass conservation), which
-  the ray tracer (Kerr at a = 0) reads with `textureLod` wherever a ray
-  crosses the layer, integrated through its Gaussian thickness like
+  the ray tracer (Schwarzschild, each ray in its own plane, w'' = 3w² − w)
+  reads with `textureLod` wherever a ray crosses the layer, integrated through its Gaussian thickness like
   Gargantua's haze, opaque, Doppler-beamed and redshifted. The debris
   starts at the star's 25,000 K, cools as it stretches, and is clumped the
   way such streams fragment (Coughlin & Nixon 2015), the clumps fixed to
@@ -972,6 +984,25 @@ built.
   millimetre view ran at a seventh of its speed because the skipped starlight
   march ran anyway. `blackbody()` (`COLOUR_GLSL`) now uses `textureLod`,
   which every shader here, Gargantua's included, gets for free.
+- **What keeps them fast.** Three things, each easy to undo by accident:
+  - *Noise is painted once* (`utils/exoticBake.js`). The Milky Way, the
+    wormhole's nebula, the turbulence in both disks and WR 104's clumps never
+    change, only turn or drift, so each is rendered into a texture when the
+    object opens, by the same GLSL that used to run per pixel per frame. The
+    stars are still drawn per pixel, so they stay sharp at any zoom.
+  - *No `isnan()` or `isinf()`.* On a Mac, either one anywhere in a shader
+    makes Chrome compile the whole program without fast maths, which cost
+    2–4×. `sane()` tests the exponent bits instead. The same freedom means
+    undefined maths really is undefined: `pow(x, 2.0)` of a negative x came
+    out NaN, so squares go through `sq()`. `exoticScenes.test.js` fails on
+    `isnan`, `isinf` or `texture(` in any of these shaders.
+  - *Steps are sized in angle, not distance*, wherever the equations allow.
+    `stepScale` is therefore radians of sweep for Gargantua, the wormhole and
+    the disruption, and not comparable with the marched objects'.
+  When timing them, keep the browser's normal frame pacing for anything about
+  smoothness: with `--disable-frame-rate-limit --disable-gpu-vsync` the page
+  queues frames faster than the GPU draws them and then appears to freeze for
+  seconds, which no visitor sees.
 
 ### One interface
 

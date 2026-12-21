@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-    THROAT, arealRadius, traceWormholeRay, ellipticK, ellisSweep, exitDirection, traversePose,
+    THROAT, arealRadius, traceWormholeRay, tracePendulum, ellipticK, ellisSweep, exitDirection, traversePose,
     TRAVERSE_SECONDS,
 } from './wormhole';
 
@@ -57,6 +57,24 @@ describe('Ellis wormhole', () => {
             expect(sweptBy(res)).toBeCloseTo(exact.sweep, 3);
         });
     }
+
+    it('sweeps the same as a pendulum, at the step the shader takes', () => {
+        for (const h of [0.3, 0.7, 0.95, 1.1, 2, 6]) {
+            const res = tracePendulum(L, launchFor(h));
+            const exact = ellisSweep(h);
+            expect(res.side).toBe(exact.through ? -1 : 1);
+            // Its φ already runs to infinity at the far end.
+            expect(res.phi + (Math.PI - launchFor(h))).toBeCloseTo(exact.sweep, 3);
+            expect(res.steps).toBeLessThan(60);
+        }
+        // From close in, and from the other side.
+        for (const [l0, psi] of [[7, 2.9], [2, 2.2], [-7, 0.3], [-3, 1.4]]) {
+            const fast = tracePendulum(l0, psi);
+            const slow = traceWormholeRay(l0, psi, { escape: 500, scale: 0.01 });
+            expect(fast.side).toBe(slow.side);
+            expect(fast.phi).toBeCloseTo(slow.phi + slow.psiOut, 3);
+        }
+    });
 
     it('bends far-off light by πb²/4h², the weak-field limit', () => {
         const k = 1 / 40;

@@ -1,8 +1,8 @@
 // The /gargantua renderer, as GLSL.
 //
 // One full-screen pass traces a light ray per pixel backward from the camera
-// through Kerr spacetime (utils/kerr.js has the maths and the tests; `rayDeriv`
-// below is its `rayDerivative`, line for line). Along the way the ray can:
+// through Kerr spacetime (utils/kerr.js has the maths and the tests: main() below
+// is its `traceMino`, stage for stage). Along the way the ray can:
 //
 //   - cross the equatorial plane, where the disk is. Each crossing adds the
 //     disk's light there, weighted by how much light earlier crossings already
@@ -23,6 +23,10 @@
 // At 1 the disk's colour is the blackbody at the shifted temperature gT and
 // its brightness goes as g⁴, which is the lopsided, one-sided disk the paper
 // shows and the film declined to use.
+//
+// What doesn't change from frame to frame isn't worked out again every frame:
+// the sky's gas and the disk's turbulence are fields of noise, painted once
+// into textures (utils/exoticBake.js) and read back here.
 //
 // Orientation: the integrator runs light *forward* from the camera in
 // ingoing Kerr–Schild coordinates (that is what lets a ray cross the horizon
@@ -90,8 +94,10 @@ float fbm(vec3 p, int oct) {
 }
 `;
 
-// The Kerr spacetime, shared with /exotic's neutron star (which runs it at
-// a = 0). Expects `uniform float uSpin`.
+// The Kerr spacetime in Kerr–Schild coordinates, stepped by brute force: the
+// neutron star's integrator (at a = 0). Gargantua and the tidal disruption use
+// the separated forms instead, several times cheaper. Expects `uniform float
+// uSpin`.
 export const KERR_GLSL = /* glsl */ `
 float blRadius(vec3 x) {
     float a = uSpin;
@@ -143,7 +149,7 @@ vec3 launch(vec3 x, vec3 n) {
 }
 `;
 
-// Blackbody lookup and an integer hash, shared with /exotic. Expects
+// Blackbody lookup, an integer hash and the output guard, shared with /exotic. Expects
 // `uBlackbody` and `uBlackbodyRange`.
 export const COLOUR_GLSL = /* glsl */ `
 // textureLod, not texture: a lookup with implicit derivatives can't sit in a
@@ -165,10 +171,27 @@ uvec3 pcg3d(uvec3 v) {
 vec3 hash3(vec3 cell) {
     return vec3(pcg3d(uvec3(ivec3(cell) + ivec3(1 << 20)))) * (1.0 / 4294967295.0);
 }
+
+// Not pow(x, 2.0), which is undefined for x < 0: a compiler with fast maths
+// off gives NaN.
+float sq(float x) { return x * x; }
+
+// One NaN pixel is enough to black out the whole frame: the bloom blurs it
+// into every pixel round it, and then into the rest. Every shader's output
+// goes through this. It reads the exponent's bits, all ones in a NaN or an
+// infinity, rather than call isnan(): a shader with isnan() or isinf()
+// anywhere in it is compiled without fast maths on Macs (Chrome's Metal
+// backend), which made every one of these two to four times slower.
+vec3 sane(vec3 c) {
+    uvec3 e = floatBitsToUint(c) & 0x7f800000u;
+    return any(equal(e, uvec3(0x7f800000u))) ? vec3(0.0) : max(c, vec3(0.0));
+}
 `;
 
-// The procedural sky, shared with /exotic. Expects `uSkyRot`, `uPixelAngle`,
-// `uStarGain` and `uMilkyWay`, and SIMPLEX and COLOUR_GLSL above it.
+// The sky, shared with /exotic: the stars, drawn per pixel so they stay points
+// however the hole bends them, over the gas, which is a cubemap. Expects
+// `uSkyRot`, `uSkyMap`, `uPixelAngle`, `uStarGain` and `uMilkyWay`, and
+// SIMPLEX and COLOUR_GLSL above it.
 export const SKY_GLSL = /* glsl */ `
 vec3 stars(vec3 d) {
     // Three layers of cells on the sphere, each holding at most one star:
@@ -191,10 +214,25 @@ vec3 stars(vec3 d) {
     return col * uStarGain;
 }
 
+// The sky towards d, in the sky's own frame.
+vec3 skyAt(vec3 d) {
+    vec3 col = stars(d) + textureLod(uSkyMap, d, 0.0).rgb * uMilkyWay;
+    // Unresolved stars in the band: grit finer than the map's texels.
+    float band = exp(-d.z * d.z / 0.02);
+    if (band > 0.01) {
+        col += vec3(0.8, 0.85, 1.0) * pow(max(snoise(d * 220.0), 0.0), 6.0) * band * 0.8 * uMilkyWay;
+    }
+    return col;
+}
 vec3 sky(vec3 dir) {
-    vec3 d = uSkyRot * dir;
-    vec3 col = stars(d);
+    return skyAt(uSkyRot * dir);
+}
+`;
 
+// The gas in the sky: twenty octaves of noise a pixel that never change, so
+// they are painted into `uSkyMap` once (utils/exoticBake.js). Expects SIMPLEX.
+export const SKY_GAS_GLSL = /* glsl */ `
+vec3 skyGas(vec3 d) {
     // A Milky Way band: a soft glow in a plane, mottled, cut by dust lanes.
     const vec3 pole = vec3(0.0, 0.0, 1.0);
     const vec3 core = vec3(1.0, 0.0, 0.0);
@@ -205,14 +243,27 @@ vec3 sky(vec3 dir) {
     float dust = smoothstep(0.05, 0.45, fbm(d * 9.0 + 5.0, 5));
     vec3 glow = mix(vec3(0.42, 0.48, 0.62), vec3(1.0, 0.82, 0.6), bulge);
     float lane = 1.0 - 0.85 * dust * exp(-b * b / 0.004);
-    col += glow * (band * (0.35 + 0.9 * bulge) * mott * lane) * uMilkyWay;
-    // Unresolved stars in the band: high-frequency grit.
-    col += vec3(0.8, 0.85, 1.0) * pow(max(snoise(d * 220.0), 0.0), 6.0) * band * 0.8 * uMilkyWay;
+    vec3 col = glow * (band * (0.35 + 0.9 * bulge) * mott * lane);
     // Faint nebulosity anywhere.
     float neb = pow(max(fbm(d * 1.7 + 11.0, 5), 0.0), 2.5);
-    col += vec3(0.32, 0.12, 0.22) * neb * 0.35 * uMilkyWay;
-    col += vec3(0.08, 0.16, 0.3) * pow(max(fbm(d * 2.3 - 4.0, 4), 0.0), 2.0) * 0.3 * uMilkyWay;
+    col += vec3(0.32, 0.12, 0.22) * neb * 0.35;
+    col += vec3(0.08, 0.16, 0.3) * pow(max(fbm(d * 2.3 - 4.0, 4), 0.0), 2.0) * 0.3;
     return col;
+}
+`;
+
+// Gas density in the disk at radius r, angle ang (already wound back by the
+// orbit), on a seed. Long arcs: the angle is sampled on a small circle and
+// the radius finely, so a feature is several times longer than it is wide.
+// Painted once into `uDiskMap`, angle across and radius up. Expects SIMPLEX.
+export const DISK_TEXTURE_GLSL = /* glsl */ `
+float diskTexture(float r, float ang, float seed) {
+    vec3 q = vec3(cos(ang) * 2.4, sin(ang) * 2.4, r * 1.35 + seed);
+    float n = fbm(q, 6);
+    float fine = fbm(vec3(cos(ang) * 9.0, sin(ang) * 9.0, r * 7.0 + seed * 3.0), 3);
+    float rings = 0.6 + 0.4 * sin(r * 11.0 + 4.0 * n + seed);
+    float d = smoothstep(-0.45, 0.65, n + 0.25 * fine) * rings;
+    return d;
 }
 `;
 
@@ -226,6 +277,100 @@ void main() {
 
 /** Upper bound on the integration loop; `uMaxSteps` picks the real count below it. */
 export const MAX_STEPS = 3000;
+
+// Kerr light rays with the radial and polar motions separated: utils/kerr.js
+// from launchMino() to hermiteRoot(), with (s, w) packed in one vec4. Expects
+// `uSpin` and `uStepScale`.
+export const MINO_GLSL = /* glsl */ `
+// The ray's constants: Lz, J², K, and the radial force's coefficients.
+float gLz, gJ2, gK;
+vec3 gW;
+
+// χ', the rate the frame dragging turns it, in whichever of its two equal
+// forms isn't 0/0 at the horizon.
+float twistRate(float w, float dw) {
+    float a = uSpin;
+    float n = w * (2.0 - a * gLz * w);
+    float D = 1.0 - 2.0 * w + a * a * w * w;
+    return dw > 0.0 && n > 0.0
+        ? a * (gK * w * w - 2.0 * n - D) / (n + dw)
+        : a * (n - dw) / D;
+}
+
+// (s'', w'') at (s, w).
+vec4 minoForce(vec4 q) {
+    float a2 = uSpin * uSpin;
+    float c = gJ2 + 2.0 * a2 * q.z * q.z;
+    return vec4(-c * q.xy, (a2 - c) * q.z, q.w * (gW.x + q.w * (gW.y + q.w * gW.z)));
+}
+
+void launchMino(vec3 x, vec3 n, out vec4 q, out vec4 dq) {
+    float a = uSpin;
+    float a2 = a * a;
+    float b = dot(x, x) - a2;
+    float r2 = 0.5 * (b + sqrt(b * b + 4.0 * a2 * x.z * x.z));
+    float r = sqrt(r2);
+    float S = r2 + a2;
+    float Q = r2 * r2 + a2 * x.z * x.z;
+    float f = 2.0 * r2 * r / Q;
+    vec3 l = vec3((r * x.x + a * x.y) / S, (r * x.y - a * x.x) / S, x.z / r);
+    // |p| that makes the ray null.
+    float ln = dot(l, n);
+    float A = 1.0 - f * ln * ln;
+    float B = -2.0 * f * ln;
+    vec3 p = (-B + sqrt(B * B + 4.0 * A * (1.0 + f))) / (2.0 * A) * n;
+
+    vec3 v = (p - f * (1.0 + dot(l, p)) * l) * (Q / r2);
+    float dr = r * (r2 * dot(x.xy, v.xy) + S * x.z * v.z) / Q;
+    vec3 e = v - dr * l;
+    gLz = x.x * p.y - x.y * p.x;
+    q = vec4(l, 1.0 / r);
+    dq.w = -dr / r2;
+    float nn = q.w * (2.0 - a * gLz * q.w);
+    float chi = a * (nn - dq.w) / (1.0 - 2.0 * q.w + a2 * q.w * q.w);
+    dq.xyz = vec3((r * e.x + a * e.y) / S + chi * l.y, (r * e.y - a * e.x) / S - chi * l.x, e.z / r);
+
+    gJ2 = dot(dq.xyz, dq.xyz) - a2 * l.z * l.z;
+    gK = gJ2 + a2 - 2.0 * a * gLz;
+    float m = a2 - a * gLz;
+    gW = vec3(2.0 * m - gK, 3.0 * gK, 2.0 * (m * m - a2 * gK));
+}
+
+float minoStep(float w) {
+    return uStepScale / sqrt(max(gJ2, gK) * (1.0 + 6.0 * w) + 1.0);
+}
+
+// How much further to infinity, w = 0: near it the motion is harmonic.
+float toInfinity(float w, float dw) {
+    float om = sqrt(max(gK, 1e-6));
+    return atan(om * w, -dw) / om;
+}
+
+vec2 turn(vec2 v, float ang) {
+    float c = cos(ang), s = sin(ang);
+    return vec2(c * v.x - s * v.y, s * v.x + c * v.y);
+}
+vec3 minoPosition(vec4 q, float chi) {
+    float r = 1.0 / max(q.w, 1e-6);
+    return vec3(turn(r * q.xy + uSpin * vec2(-q.y, q.x), chi), r * q.z);
+}
+
+// The cubic with end values a, b and end slopes (over the whole step) da, db.
+vec4 hermite(vec4 a, vec4 b, vec4 da, vec4 db, float t) {
+    return a + t * (da + t * (3.0 * (b - a) - 2.0 * da - db + t * (da + db - 2.0 * (b - a))));
+}
+float hermiteRoot(float p0, float p1, float m0, float m1) {
+    float c2 = 3.0 * (p1 - p0) - 2.0 * m0 - m1;
+    float c3 = m0 + m1 - 2.0 * (p1 - p0);
+    float t = p0 / (p0 - p1);
+    for (int i = 0; i < 2; i++) {
+        float f = p0 + t * (m0 + t * (c2 + t * c3));
+        float d = m0 + t * (2.0 * c2 + t * 3.0 * c3);
+        if (abs(d) > 1e-9) t = clamp(t - f / d, 0.0, 1.0);
+    }
+    return t;
+}
+`;
 
 export const TRACE_FRAG = /* glsl */ `
 precision highp float;
@@ -246,7 +391,6 @@ uniform float uTanHalfFov;
 uniform float uPixelAngle;
 
 uniform float uSpin;
-uniform float uRh;
 uniform float uIsco;
 uniform float uDiskOuter;
 uniform float uDiskTemp;
@@ -274,16 +418,16 @@ uniform vec2 uBlackbodyRange; // log(min K), log(max K)
 uniform mat3 uSkyRot;
 uniform float uStarGain;
 uniform float uMilkyWay;
+uniform samplerCube uSkyMap;
+uniform sampler2D uDiskMap;  // the disk's turbulence, two seeds: angle × radius
+uniform vec2 uDiskMapR;      // the radii its rows run between
+uniform float uWCapture;     // 1/r past which a ray falling in is lost
 
 ${SIMPLEX}
 
 // ── spacetime ───────────────────────────────────────────────────────────────
 
-${KERR_GLSL}
-float stepSize(float r) {
-    float h = uStepScale * max(r - 0.9 * uRh, 0.06) * clamp(r / 3.0, 1.0, 6.0);
-    return min(h, 0.1 * r + 1.0);
-}
+${MINO_GLSL}
 
 // ── colour ──────────────────────────────────────────────────────────────────
 
@@ -306,28 +450,15 @@ float diskBrightness(float shape) {
 }
 
 // Frequency shift g = E_seen / E_emitted for light leaving the disk material
-// at x with (traced) momentum p. Circular Kepler orbit; see the header for the
-// direction it turns.
-float diskShift(vec3 x, vec3 p, float r) {
+// at radius r on the traced ray, whose p_φ is its Lz all the way along.
+// Circular Kepler orbit; see the header for the direction it turns.
+float diskShift(float r) {
     float a = uSpin;
-    float rr = pow(r, 1.5);
+    float rr = r * sqrt(r);
     float omega = 1.0 / (rr + a);
-    float ut = (rr + a) / (pow(r, 0.75) * sqrt(max(rr - 3.0 * sqrt(r) + 2.0 * a, 1e-3)));
-    float pphi = x.x * p.y - x.y * p.x;
-    float g = uObsFactor / max(ut * (1.0 - omega * pphi), 1e-3);
+    float ut = (rr + a) / sqrt(rr * max(rr - 3.0 * sqrt(r) + 2.0 * a, 1e-3));
+    float g = uObsFactor / max(ut * (1.0 - omega * gLz), 1e-3);
     return mix(1.0, g, uDoppler);
-}
-
-// Gas density in the disk at radius r, angle ang (already wound back by the
-// orbit), on a seed. Long arcs: the angle is sampled on a small circle and
-// the radius finely, so a feature is several times longer than it is wide.
-float diskTexture(float r, float ang, float seed) {
-    vec3 q = vec3(cos(ang) * 2.4, sin(ang) * 2.4, r * 1.35 + seed);
-    float n = fbm(q, 6);
-    float fine = fbm(vec3(cos(ang) * 9.0, sin(ang) * 9.0, r * 7.0 + seed * 3.0), 3);
-    float rings = 0.6 + 0.4 * sin(r * 11.0 + 4.0 * n + seed);
-    float d = smoothstep(-0.45, 0.65, n + 0.25 * fine) * rings;
-    return d;
 }
 
 // Two copies of the texture, half a cycle apart, each restarting from
@@ -341,20 +472,20 @@ float diskDensity(vec3 x, float r) {
     float t1 = mod(uTime, P);
     float t2 = mod(uTime + 0.5 * P, P);
     float w1 = 1.0 - abs(2.0 * t1 / P - 1.0);
-    float d1 = diskTexture(r, phi + omega * t1, 0.0);
-    float d2 = diskTexture(r, phi + omega * t2, 37.0);
+    float v = (r - uDiskMapR.x) / (uDiskMapR.y - uDiskMapR.x);
+    float d1 = textureLod(uDiskMap, vec2((phi + omega * t1) / 6.2831853, v), 0.0).r;
+    float d2 = textureLod(uDiskMap, vec2((phi + omega * t2) / 6.2831853, v), 0.0).g;
     return mix(d2, d1, w1);
 }
 
-vec4 shadeDisk(vec3 x, vec3 p) {
-    float r = blRadius(x);
+vec4 shadeDisk(vec3 x, float r) {
     if (r < uIsco || r > uDiskOuter) return vec4(0.0);
     float edge = smoothstep(uIsco, uIsco * 1.08, r) * (1.0 - smoothstep(uDiskOuter * 0.55, uDiskOuter, r));
     float dens = diskDensity(x, r) * edge;
     float alpha = clamp(dens * uDiskOpacity, 0.0, 0.985);
     float shape = ntShape(r);
     float T = uDiskTemp * mix(1.0, shape, 0.45);
-    float g = diskShift(x, p, r);
+    float g = diskShift(r);
     float g2 = g * g;
     vec3 col = blackbody(T * g) * diskBrightness(shape) * g2 * g2 * uDiskGain;
     return vec4(col * (0.4 + 0.6 * dens), alpha);
@@ -368,32 +499,62 @@ float erfApprox(float x) {
     return x < 0.0 ? -e : e;
 }
 
-// The glow off the disk's faces over one step, x0 → x1: thin, flaring with
+// The glow off the disk's faces over one step of the ray: thin, flaring with
 // radius, unstructured. The Gaussian across the plane is integrated exactly
-// along the segment rather than sampled at a point; sampled, a coarse step
-// hits or misses the thin layer in bands that track the step pattern.
-vec3 diskHaze(vec3 x0, vec3 x1, vec3 p) {
-    vec3 x = 0.5 * (x0 + x1);
-    float r = blRadius(x);
-    if (r < uIsco * 0.85 || r > uDiskOuter * 1.25) return vec3(0.0);
-    float H = 0.05 * r + 0.05;
-    float dz = x1.z - x0.z;
-    float ds = length(x1 - x0);
-    float lineInt;
-    if (abs(dz) > 1e-3 * H) {
-        lineInt = ds / abs(dz) * H * 0.8862269 * abs(erfApprox(x1.z / H) - erfApprox(x0.z / H));
-    } else {
-        float z = x.z / H;
-        lineInt = ds * exp(-z * z);
+// along each stretch rather than sampled at a point; sampled, a coarse step
+// hits or misses the thin layer in bands that track the step pattern. The
+// steps are long, so the step is cut to the part inside the disk's reach and
+// into stretches short next to the radius, and each stretch's light is that
+// of the radius its share of the layer is centred on.
+vec3 diskHaze(vec4 q0, vec4 q1, vec4 m0, vec4 m1, float dchi) {
+    // z / H > 3.3 at both ends, H = 0.05 r + 0.05: over or under all of it.
+    float wHi = max(q0.w, q1.w);
+    if (q0.z * q1.z > 0.0 && min(abs(q0.z), abs(q1.z)) > 0.165 * (1.0 + wHi)) return vec3(0.0);
+    float wOut = 1.0 / (uDiskOuter * 1.25);
+    float wIn = 1.0 / (uIsco * 0.85);
+    if (wHi < wOut || min(q0.w, q1.w) > wIn) return vec3(0.0);
+    float ta = q0.w < wOut ? (wOut - q0.w) / (q1.w - q0.w) : 0.0;
+    float tb = q1.w < wOut ? (q0.w - wOut) / (q0.w - q1.w) : 1.0;
+    float wa = max(q0.w, wOut), wb = max(q1.w, wOut);
+    int n = int(clamp(ceil(abs(wb - wa) / (0.22 * min(wa, wb))), 1.0, 10.0));
+
+    vec3 sum = vec3(0.0);
+    vec4 q = ta > 0.0 ? hermite(q0, q1, m0, m1, ta) : q0;
+    vec3 a = minoPosition(q, dchi * ta);
+    float ra = 1.0 / q.w;
+    for (int k = 1; k <= 10; k++) {
+        if (k > n) break;
+        float t = mix(ta, tb, float(k) / float(n));
+        q = t < 1.0 ? hermite(q0, q1, m0, m1, t) : q1;
+        vec3 b = minoPosition(q, dchi * t);
+        float rb = 1.0 / max(q.w, 1e-6);
+        float H = 0.025 * (ra + rb) + 0.05;
+        float za = a.z / H, zb = b.z / H;
+        float ds = length(b - a);
+        float lineInt, mid = 0.5;
+        if (abs(zb - za) > 1e-3) {
+            float area = 0.8862269 * (erfApprox(zb) - erfApprox(za));
+            lineInt = ds * area / (zb - za);
+            if (abs(area) > 1e-3) {
+                mid = clamp((0.5 * (exp(-za * za) - exp(-zb * zb)) / area - za) / (zb - za), 0.0, 1.0);
+            }
+        } else {
+            lineInt = ds * exp(-za * za);
+        }
+        float r = mix(ra, rb, mid);
+        if (lineInt > 1e-5 && r > uIsco * 0.85 && r < uDiskOuter * 1.25) {
+            float radial = smoothstep(uIsco * 0.85, uIsco * 1.2, r)
+                * (1.0 - smoothstep(uDiskOuter * 0.5, uDiskOuter * 1.25, r));
+            float shape = ntShape(max(r, uIsco * 1.01));
+            float g = diskShift(max(r, uIsco));
+            float g2 = g * g;
+            sum += blackbody(uDiskTemp * mix(1.0, shape, 0.45) * g) * diskBrightness(shape) * g2 * g2
+                * lineInt * radial;
+        }
+        a = b;
+        ra = rb;
     }
-    if (lineInt < 1e-5) return vec3(0.0);
-    float radial = smoothstep(uIsco * 0.85, uIsco * 1.2, r)
-        * (1.0 - smoothstep(uDiskOuter * 0.5, uDiskOuter * 1.25, r));
-    float shape = ntShape(max(r, uIsco * 1.01));
-    float g = diskShift(x, p, max(r, uIsco));
-    float g2 = g * g;
-    return blackbody(uDiskTemp * mix(1.0, shape, 0.45) * g) * diskBrightness(shape) * g2 * g2
-        * lineInt * radial * uHaze * uDiskGain;
+    return sum * uHaze * uDiskGain;
 }
 
 // ── the jets ────────────────────────────────────────────────────────────────
@@ -417,7 +578,7 @@ float jetEmission(vec3 x, vec3 dir) {
     if (q > 1.6) return 0.0;
     // Limb-brightened: a sheath brighter than the spine, as radio images of
     // M87's jet show.
-    float prof = 0.45 * exp(-2.5 * q * q) + exp(-pow((q - 0.72) / 0.2, 2.0));
+    float prof = 0.45 * exp(-2.5 * q * q) + exp(-sq((q - 0.72) / 0.2));
     float fall = pow(z / 4.0 + 1.0, -0.9) * smoothstep(1.6, 5.0, z)
         * (1.0 - smoothstep(uJetLen * 0.55, uJetLen, z));
     float gam = jetLorentz(z);
@@ -465,83 +626,106 @@ void main() {
     ndc.x *= uResolution.x / uResolution.y;
     vec3 n = normalize(uCamFwd + uTanHalfFov * (ndc.x * uCamRight + ndc.y * uCamUp));
 
-    vec3 x = uCamPos;
-    vec3 p = launch(x, n);
+    vec4 q, dq;          // direction (dragging taken out) and 1/r; their rates
+    launchMino(uCamPos, n, q, dq);
+    float chi = 0.0;     // the dragging
+    float rate = twistRate(q.w, dq.w);
     vec3 col = vec3(0.0);
     float trans = 1.0;
     bool escaped = false;
-    vec3 v = n;
+    bool jetsOn = uJet > 0.0;
+    vec3 x = uCamPos;
+    // Outside this there is nothing to sample, only a path to follow.
+    float wEmpty = jetsOn ? 0.0 : 1.0 / (uDiskOuter * 1.3);
 
     for (int i = 0; i < MAX_STEPS; i++) {
         if (i >= uMaxSteps) { escaped = true; break; }
-        float r = blRadius(x);
-        if (r < 0.98 * uRh) break;
-        if (r > uEscape && dot(x, p) > 0.0) { escaped = true; break; }
+        if (dq.w > 0.0 && q.w > uWCapture) break;
 
-        float h = stepSize(r);
-        vec3 k1x, k1p, k2x, k2p, k3x, k3p, k4x, k4p;
-        rayDeriv(x, p, k1x, k1p);
-        rayDeriv(x + 0.5 * h * k1x, p + 0.5 * h * k1p, k2x, k2p);
-        rayDeriv(x + 0.5 * h * k2x, p + 0.5 * h * k2p, k3x, k3p);
-        rayDeriv(x + h * k3x, p + h * k3p, k4x, k4p);
-        vec3 xn = x + (h / 6.0) * (k1x + 2.0 * k2x + 2.0 * k3x + k4x);
-        vec3 pn = p + (h / 6.0) * (k1p + 2.0 * k2p + 2.0 * k3p + k4p);
-        v = k4x;
+        float h = minoStep(q.w) * (q.w < wEmpty ? 2.0 : 1.0);
+        bool last = false;
+        if (dq.w < 0.0) {
+            float left = toInfinity(q.w, dq.w);
+            if (left < h) { h = left; last = true; }
+        }
+        vec4 f1 = minoForce(q);
+        vec4 qm = q + 0.5 * h * dq + 0.125 * h * h * f1;
+        vec4 f2 = minoForce(qm);
+        vec4 f3 = minoForce(q + h * dq + 0.5 * h * h * f2);
+        vec4 qn = q + h * dq + (h * h / 6.0) * (f1 + 2.0 * f2);
+        vec4 dqn = dq + (h / 6.0) * (f1 + 4.0 * f2 + f3);
+        // Simpson's rule for the dragging.
+        float rateN = twistRate(qn.w, dqn.w);
+        float dchi = (h / 6.0) * (rate + 4.0 * twistRate(qm.w, dq.w + 0.25 * h * (f1.w + f2.w)) + rateN);
 
         if (uHaze > 0.0) {
-            col += trans * diskHaze(x, xn, 0.5 * (p + pn));
+            col += trans * diskHaze(q, qn, h * dq, h * dqn, dchi);
         }
-        if (uJet > 0.0) {
-            col += trans * jetGlow(x, xn, -normalize(k4x));
+        if (jetsOn) {
+            vec3 xn = minoPosition(qn, chi + dchi);
+            vec3 dir = normalize(xn - x);
+            if (dq.w < 0.0 && q.w < 1.0 / uEscape) {
+                // Out here the rays are as good as straight but the jets go
+                // on: march the stretch of the ray inside their cylinder.
+                float Rc = 1.6 * jetRadius(uJetLen);
+                float A = dot(dir.xy, dir.xy), B = dot(x.xy, dir.xy), C = dot(x.xy, x.xy) - Rc * Rc;
+                float disc = B * B - A * C;
+                float ta = 0.0, tb = -1.0;
+                if (A > 1e-9 && disc > 0.0) {
+                    float sq = sqrt(disc);
+                    ta = max((-B - sq) / A, 0.0);
+                    tb = (-B + sq) / A;
+                } else if (C < 0.0) {
+                    tb = 2.0 * uJetLen;
+                }
+                // ... and below the jets' far end.
+                if (abs(dir.z) > 1e-6) {
+                    float tz = (sign(dir.z) * uJetLen - x.z) / dir.z;
+                    tb = min(tb, tz);
+                }
+                if (tb > ta) {
+                    const int NJ = 32;
+                    float h = (tb - ta) / float(NJ);
+                    vec3 acc = vec3(0.0);
+                    for (int k = 0; k < NJ; k++) {
+                        vec3 a = x + (ta + float(k) * h) * dir;
+                        acc += jetGlow(a, a + h * dir, -dir);
+                    }
+                    col += trans * acc;
+                }
+                jetsOn = false;
+            } else {
+                col += trans * jetGlow(x, xn, -dir);
+            }
+            x = xn;
         }
 
-        if (x.z * xn.z < 0.0) {
-            float t = x.z / (x.z - xn.z);
-            vec4 d = shadeDisk(mix(x, xn, t), mix(p, pn, t));
+        if (q.z * qn.z < 0.0) {
+            float t = hermiteRoot(q.z, qn.z, h * dq.z, h * dqn.z);
+            vec4 qc = hermite(q, qn, h * dq, h * dqn, t);
+            float chiC = chi + t * mix(h * rate, dchi, t);
+            vec4 d = shadeDisk(minoPosition(qc, chiC), 1.0 / max(qc.w, 1e-6));
             col += trans * d.rgb * d.a;
             trans *= 1.0 - d.a;
             if (trans < 0.004) break;
         }
 
-        x = xn;
-        p = pn;
+        chi += dchi;
+        rate = rateN;
+        q = qn;
+        dq = dqn;
+        if (last) { escaped = true; break; }
     }
 
     if (escaped && trans > 0.004) {
-        vec3 dir = normalize(v);
-        // Past the escape radius the rays are straight but the jets go on:
-        // march the stretch of the ray inside their cylinder.
-        if (uJet > 0.0) {
-            float Rc = 1.6 * jetRadius(uJetLen);
-            float A = dot(dir.xy, dir.xy), B = dot(x.xy, dir.xy), C = dot(x.xy, x.xy) - Rc * Rc;
-            float disc = B * B - A * C;
-            float ta = 0.0, tb = -1.0;
-            if (A > 1e-9 && disc > 0.0) {
-                float sq = sqrt(disc);
-                ta = max((-B - sq) / A, 0.0);
-                tb = (-B + sq) / A;
-            } else if (C < 0.0) {
-                tb = 2.0 * uJetLen;
-            }
-            // ... and below the jets' far end.
-            if (abs(dir.z) > 1e-6) {
-                float tz = (sign(dir.z) * uJetLen - x.z) / dir.z;
-                tb = min(tb, tz);
-            }
-            if (tb > ta) {
-                const int NJ = 32;
-                float h = (tb - ta) / float(NJ);
-                vec3 acc = vec3(0.0);
-                for (int k = 0; k < NJ; k++) {
-                    vec3 a = x + (ta + float(k) * h) * dir;
-                    acc += jetGlow(a, a + h * dir, -dir);
-                }
-                col += trans * acc;
-            }
-        }
+        // The last hair's breadth to infinity, where the direction from the
+        // hole is the direction of the ray.
+        float left = dq.w < 0.0 ? toInfinity(q.w, dq.w) : 0.0;
+        vec3 dir = normalize(q.xyz + left * dq.xyz);
+        dir.xy = turn(dir.xy, chi);
         col += trans * sky(dir);
     }
-    outColor = vec4(col, 1.0);
+    outColor = vec4(sane(col), 1.0);
 }
 `;
 

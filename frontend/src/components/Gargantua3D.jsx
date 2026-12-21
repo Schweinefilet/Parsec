@@ -4,7 +4,8 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
 import { FULLSCREEN_VERT, TRACE_FRAG, COMPOSITE_FRAG } from '../utils/gargantuaShaders';
 import { blackbodyTable, BLACKBODY_MIN_K, BLACKBODY_MAX_K } from '../utils/blackbody';
-import { horizonRadius, iscoRadius, hoverTimeDilation, ksGeometry } from '../utils/kerr';
+import { horizonRadius, iscoRadius, photonOrbit, hoverTimeDilation, ksGeometry } from '../utils/kerr';
+import { bakeExotic } from '../utils/exoticBake';
 import {
     QUALITY, SHOTS, divePose, damp, nearestAngle, cameraFrame, clampCamera,
 } from '../utils/gargantuaCamera';
@@ -25,9 +26,11 @@ import {
 // in as props and are copied into a ref; the readouts go out through onHud a
 // few times a second.
 //
-// This page is meant to be expensive. Each pixel integrates its ray with
-// fourth-order Runge–Kutta for up to thousands of steps; there is no
-// adaptive resolution and no frame cap. The quality picker is the only brake.
+// This page is meant to be expensive: every pixel integrates its own ray, with
+// no adaptive resolution and no frame cap, and the quality picker is the only
+// brake. Expensive is not the same as wasteful: the integrator takes the
+// cheapest exact form of the ray's equations (utils/kerr.js traceMino) and
+// noise that never changes is painted once (utils/exoticBake.js).
 
 const DEG = Math.PI / 180;
 const HUD_MS = 250;
@@ -82,6 +85,8 @@ export default function Gargantua3D({ settings, shot, onHud, onShotDone, onLost 
             new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(1.05, 0.35, 0.6, 'XYZ')),
         );
 
+        const baked = bakeExotic(renderer, 'gargantua');
+
         // ── passes ───────────────────────────────────────────────────────────
         const traceUniforms = {
             uResolution: { value: new THREE.Vector2(1, 1) },
@@ -93,7 +98,7 @@ export default function Gargantua3D({ settings, shot, onHud, onShotDone, onLost 
             uTanHalfFov: { value: 0.4 },
             uPixelAngle: { value: 0.001 },
             uSpin: { value: 0.6 },
-            uRh: { value: 1.8 },
+            uWCapture: { value: 0.5 },
             uIsco: { value: 3.8 },
             uDiskOuter: { value: DISK_OUTER },
             uDiskTemp: { value: 4500 },
@@ -118,6 +123,7 @@ export default function Gargantua3D({ settings, shot, onHud, onShotDone, onLost 
             uJetGamma: { value: JET_GAMMA },
             uJetAccel: { value: JET_ACCEL },
             uJetAlpha: { value: JET_ALPHA },
+            ...baked.uniforms,
         };
         const traceMat = new THREE.ShaderMaterial({
             glslVersion: THREE.GLSL3,
@@ -356,7 +362,9 @@ export default function Gargantua3D({ settings, shot, onHud, onShotDone, onLost 
             u.uTanHalfFov.value = Math.tan(cam.fov / 2);
             u.uPixelAngle.value = (2 * Math.tan(cam.fov / 2)) / u.uResolution.value.y;
             u.uSpin.value = phys.spin;
-            u.uRh.value = rh;
+            // Nothing shines inside the photon orbit but the jets' feet, so
+            // without them a ray falling past it is done.
+            u.uWCapture.value = 1 / (phys.jets > 0 ? 1.01 * rh : photonOrbit(phys.spin));
             u.uIsco.value = isco;
             u.uDiskTemp.value = phys.temp;
             u.uDoppler.value = phys.doppler;
@@ -423,6 +431,7 @@ export default function Gargantua3D({ settings, shot, onHud, onShotDone, onLost 
             target.dispose();
             bloom.dispose();
             bbTex.dispose();
+            baked.dispose();
             renderer.dispose();
             // Give the GPU back now rather than whenever the browser collects
             // the context: this page holds a lot of it.

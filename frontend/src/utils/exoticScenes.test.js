@@ -4,6 +4,7 @@ import {
 } from './exoticScenes';
 import { cameraFrame, QUALITY_ORDER } from './gargantuaCamera';
 import { EXOTIC_FRAGS, MAX_STEPS } from './exoticShaders';
+import { TRACE_FRAG } from './gargantuaShaders';
 
 describe('exotic scenes', () => {
     it('has a shader and shots for every object, stashed ones included', () => {
@@ -12,6 +13,16 @@ describe('exotic scenes', () => {
             const def = EXOTIC[id];
             expect(def.shotOrder.length).toBeGreaterThan(0);
             for (const s of def.shotOrder) expect(def.shots[s]).toBeDefined();
+        }
+    });
+
+    it('keeps the calls that slow a whole shader down out of every one', () => {
+        for (const [id, src] of Object.entries({ ...EXOTIC_FRAGS, gargantua: TRACE_FRAG })) {
+            const code = src.replace(/\/\/.*$/gm, '');
+            // isnan()/isinf() turn fast maths off for the program on Macs;
+            // texture() unrolls loops on Windows.
+            expect(code, id).not.toMatch(/\b(isnan|isinf|texture)\s*\(/);
+            expect(code, id).toContain('sane(');
         }
     });
 
