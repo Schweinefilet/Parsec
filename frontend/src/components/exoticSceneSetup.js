@@ -13,7 +13,7 @@ import {
 import { STREAM_POINTS } from '../utils/exoticShaders';
 import { HL_TAU, GAPS, PLANETS, planetPosition, gasAspect } from '../utils/protoplanetaryDisk';
 import {
-    WR104, outflowAuPerDay, armSpacing, dustOnset, shockHalfAngle, coneTrail, starPositions,
+    WR104, CLUMP_PERIODS, outflowAuPerDay, armSpacing, dustOnset, shockHalfAngle, coneTrail, starPositions,
 } from '../utils/pinwheel';
 import {
     RING, SHELL, HALO, ARCSEC_KAU, paletteColours,
@@ -289,9 +289,10 @@ function wr104() {
     let days = 0;
     let theta = uniforms.uTheta.value;
     const update = ({ dt, s, u }) => {
-        days = (days + (dt * P) / WR104_ORBIT_SECONDS) % P;
-        // The pattern repeats every orbit, so the clock wraps: small numbers
-        // for the GPU's floats. (uDays − r/v going negative is fine.)
+        // The spiral repeats every orbit and its clumps every CLUMP_PERIODS, so
+        // the clock wraps: small numbers for the GPU's floats. (uDays − r/v
+        // going negative is fine.)
+        days = (days + (dt * P) / WR104_ORBIT_SECONDS) % (P * CLUMP_PERIODS);
         u.uTime.value += dt;
         u.uDays.value = days;
         theta = damp(theta, shockHalfAngle(s.eta), 3, dt);
@@ -301,7 +302,7 @@ function wr104() {
         const [a, b] = starPositions(days);
         u.uStarA.value.set(...a);
         u.uStarB.value.set(...b);
-        return { spacing: armSpacing(), cone: (2 * theta * 180) / Math.PI, day: days, period: P };
+        return { spacing: armSpacing(), cone: (2 * theta * 180) / Math.PI, day: days % P, period: P };
     };
     return { uniforms, update };
 }
@@ -423,7 +424,6 @@ function tde(gl) {
     tex.wrapT = THREE.RepeatWrapping;
     tex.needsUpdate = true;
     const uniforms = {
-        uSpin: { value: 0 },
         uDebris: { value: tex },
         uLogR: { value: new THREE.Vector2(R.lnMin, R.lnMax) },
         uDebrisGain: { value: 0.7 },
@@ -441,6 +441,7 @@ function tde(gl) {
     let ending = null; // real seconds into the fade-out
     let starFade = 1;
     let rate = 0;
+    let drawn = false; // is there debris in the raster
     const restart = (b) => {
         beta = b;
         ev = createEvent(b);
@@ -487,8 +488,12 @@ function tde(gl) {
         u.uStarStretch.value = tidalStretch(r, ev.rt);
         u.uStarFade.value = starFade;
 
-        rasterizeDebris(R, ev);
-        tex.needsUpdate = true;
+        // Nothing to draw, or to send to the GPU, until the star lets go.
+        if (ev.released != null || drawn) {
+            rasterizeDebris(R, ev);
+            tex.needsUpdate = true;
+            drawn = ev.released != null;
+        }
 
         let phase = 'approach';
         if (ev.released != null) {

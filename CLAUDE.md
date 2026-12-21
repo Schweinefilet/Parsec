@@ -34,8 +34,8 @@ npm run build    # static bundle in frontend/dist
   loaded), and `ExoticPage` (`/exotic/:id`, lazily loaded). The exotic page's
   first object is `GargantuaPage` (`/exotic/gargantua`; `/gargantua`
   redirects there) — a per-pixel Kerr ray tracer that is deliberately
-  GPU-heavy; its maths is `utils/kerr.js`, mirrored line for line in
-  `utils/gargantuaShaders.js`. The others are each a shader in
+  GPU-heavy; its maths is `utils/kerr.js`, whose `mino*` functions are mirrored
+  in `utils/gargantuaShaders.js` (`MINO_GLSL`). The others are each a shader in
   `utils/exoticShaders.js` mirroring its own physics module: a wormhole
   (`wormhole.js`), a binary black hole (`binaryHole.js`), a tidal disruption
   (`tidalDisruption.js` + `debrisRaster.js`) and WR 104 (`pinwheel.js`),
@@ -45,7 +45,10 @@ npm run build    # static bundle in frontend/dist
   in `utils/exoticScenes.js`). Gargantua's quasar jets are `jets.js`. In any
   of these shaders, never call `texture()` inside a long loop or a skippable
   branch: on Windows (ANGLE → D3D) it unrolls or flattens it; use
-  `textureLod` (README, "Texture lookups and the D3D compiler").
+  `textureLod` (README, "Texture lookups and the D3D compiler"). Never call
+  `isnan()`/`isinf()` either, nor `pow()` on a base that can be negative (use
+  `sane()` and `sq()`): README, "What keeps them fast". Noise that doesn't
+  change is painted once into textures by `utils/exoticBake.js`.
 - `src/data/` — `solarSystemBodies.js` is what the **scene** draws;
   `objectCatalog.js` is the **catalog's** 70 objects and their stats. Two
   different lists for two different jobs.

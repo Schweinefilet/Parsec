@@ -16,6 +16,50 @@ Every release is a commit titled with its version. The version in
 
 ---
 
+## 6.0.2
+
+**The exotic objects draw several times faster, and look the same.** At full
+Retina resolution (5.2 megapixels) on an M5 Mac, at default quality, settled
+frame rates before and after: Gargantua 9 → 46 fps, the wormhole 5 → 60 (the
+display's limit), the binary black hole 1 → 27, the tidal disruption 2 → 57,
+WR 104 5 → 52. The step sizes and sample counts behind them changed; the
+render resolution and the quality levels did not.
+
+*Fewer steps, from better equations.* Gargantua's rays are now integrated in
+Mino time, where Carter's constant splits a Kerr geodesic into two smooth
+oscillators, so a step is a fixed angle of sweep and infinity is an ordinary
+point: about 40 steps a ray, not hundreds. The wormhole's rays turn out to be
+a pendulum (22 steps, not 205), and the tidal disruption's rays stay in one
+plane each. The binary's step grows with distance with no cap. The original
+Kerr integrator stays in `kerr.js` as the reference, and tests hold the new
+forms to the old: over 1200 rays at three spins every ray meets the same fate,
+with a median error of 4 millionths of a radian.
+
+*Noise painted once.* The Milky Way, the wormhole's nebula, the turbulence in
+both disks and WR 104's clumps never change, but were worked out again for
+every pixel of every frame, up to forty noise calls each. `exoticBake.js`
+renders them into textures when an object opens. Stars are still drawn per
+pixel, so they stay sharp.
+
+*A Mac shader trap.* `isnan()` or `isinf()` anywhere in a shader makes Chrome
+compile it on Metal without fast maths, two to four times slower. The NaN guard
+now tests the bits instead, and a test keeps both calls out. With fast maths
+on, `pow()` of a negative number really does come out NaN, so squares have
+their own function; that had been blacking out the stashed objects.
+
+Also: WR 104 marches only where a ray is inside the dust, and its clumps no
+longer jump once an orbit. The tidal disruption's particle step and texture
+take about half the CPU time, and the texture is left alone until the star is
+torn. Its debris now fades out at the edge of the traced region, where it used to stop
+dead.
+
+Known differences: WR 104's clumps are a different random pattern of the same
+kind, and the far side of the wormhole is slightly more accurate, because rays
+used to be cut off at 60 throat radii. Not tested on Windows, where the
+shaders go through a different compiler.
+
+---
+
 ## 6.0.1
 
 **Tiangong, Hubble and Chandra join the ISS round Earth.** Focus Earth and

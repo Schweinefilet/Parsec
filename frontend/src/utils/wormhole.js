@@ -15,7 +15,12 @@
 // momentum h conserved, and only turns it back into a 3D direction at the end.
 // Hamilton's equations for H = ½(p_ℓ² + h²/r²) with r² = ℓ² + b²:
 //   dℓ/dλ = p_ℓ,   dφ/dλ = h/r²,   dp_ℓ/dλ = h²ℓ/r⁴.
-// `wormholeDerivative` below is the shader's `wormDeriv`, line for line.
+//
+// The shader takes them one step further. With ℓ = b tan α and time counted
+// as dλ/r², they are a pendulum's: α'' = h² sin α cos α (h in units of b), φ
+// is just h times that time, and infinity is α = ±π/2, a finite swing away.
+// `tracePendulum` below is the shader's loop, line for line; `traceWormholeRay`
+// steps the plain equations, and the tests hold one to the other.
 
 /** Throat radius in the page's units. Everything else scales with it. */
 export const THROAT = 1;
@@ -68,6 +73,33 @@ export function traceWormholeRay(l0, psi, { b = THROAT, escape, scale = 0.03, ma
     return { side: 0, phi: s[1], psiOut: NaN, steps: maxSteps, h };
 }
 
+/**
+ * The same ray as a pendulum, all the way to infinity: `phi` is the whole of
+ * its sweep, so its direction there is ±e_r(φ). `scale` is the step, in radians
+ * of sweep; the force doesn't depend on velocity, so each is one three-force
+ * Runge–Kutta–Nyström step.
+ */
+export function tracePendulum(l0, psi, { b = THROAT, scale = 0.15, maxSteps = 700 } = {}) {
+    const h = (arealRadius(l0, b) / b) * Math.sin(psi);
+    const force = (al) => 0.5 * h * h * Math.sin(2 * al);
+    const dt = scale / Math.sqrt(1 + h * h);
+    let al = Math.atan2(l0, b);
+    let va = Math.cos(psi);
+    let phi = 0;
+    for (let n = 1; n <= maxSteps; n++) {
+        const f1 = force(al);
+        const f2 = force(al + 0.5 * dt * va + 0.125 * dt * dt * f1);
+        const f3 = force(al + dt * va + 0.5 * dt * dt * f2);
+        al += dt * va + (dt * dt / 6) * (f1 + 2 * f2);
+        va += (dt / 6) * (f1 + 4 * f2 + f3);
+        phi += h * dt;
+        const over = Math.abs(al) - Math.PI / 2;
+        // Back up from past infinity to it, the swing being harmonic there.
+        if (over >= 0) return { side: Math.sign(al), phi: phi - Math.atan((h * over) / Math.abs(va)), steps: n };
+    }
+    return { side: 0, phi, steps: maxSteps };
+}
+
 /** Complete elliptic integral of the first kind K(k), by the AGM. */
 export function ellipticK(k) {
     let a = 1;
@@ -94,7 +126,8 @@ export function ellisSweep(h, b = THROAT) {
  * A traced ray's final direction as a 3D unit vector, given the camera's
  * outward radial `eOut` and the ray's in-plane tangent `eT` (both unit,
  * perpendicular). On the far side the outward radial is −e_r(φ): the other
- * universe is the mirror copy of ours. Mirrors the shader's exit step.
+ * universe is the mirror copy of ours. (The shader follows its rays all the way
+ * to infinity, where psiOut is 0 and this is just ±e_r.)
  */
 export function exitDirection(eOut, eT, { side, phi, psiOut }) {
     const c = Math.cos(phi), s = Math.sin(phi);

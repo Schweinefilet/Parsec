@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
     horizonRadius, iscoRadius, criticalImpact, keplerOmega, hoverTimeDilation,
     orbitTimeDilation, ksGeometry, launchRay, hamiltonian, traceRay, rayDerivative,
+    photonOrbit, launchMino, minoPosition, minoAdvance, traceMino,
     MAX_SPIN, FILM_SPIN,
 } from './kerr';
 import { blackbodyRGB, blackbodyCoord, blackbodyTable, BLACKBODY_MIN_K, BLACKBODY_MAX_K } from './blackbody';
@@ -114,6 +115,79 @@ describe('ray integration', () => {
         // where the film's disk reaches.
         expect(crossings[0].x).toBeGreaterThan(0);
         expect(crossings[0].r).toBeLessThan(15);
+    });
+});
+
+describe('the separated form the shader runs', () => {
+    // A camera at 30 M looking at the hole from `el`, over a grid of pixels.
+    const rays = [0.07, 0.6, 1.2].flatMap((el) => {
+        const pos = [30 * Math.cos(el), 0, 30 * Math.sin(el)];
+        return [-0.33, -0.21, -0.12, 0.05, 0.17, 0.29].flatMap((X) => [-0.23, -0.02, 0.19].map((Y) => {
+            const d = [-Math.cos(el) - Y * Math.sin(el), X, -Math.sin(el) + Y * Math.cos(el)];
+            const n = Math.hypot(...d);
+            return { pos, dir: d.map((v) => v / n) };
+        }));
+    });
+
+    it('starts where the ray does, going the way it goes', () => {
+        for (const a of [0, FILM_SPIN, MAX_SPIN]) {
+            const pos = [12, -5, 3], dir = [-0.6, 0.64, 0.48];
+            const q = launchMino(pos, dir, a);
+            minoPosition(q).forEach((v, i) => expect(v).toBeCloseTo(pos[i], 10));
+            // Its velocity is rayDerivative's, up to the change of clock.
+            const e = 1e-5;
+            const p1 = minoPosition(minoAdvance(q, e)), p0 = minoPosition(minoAdvance(q, -e));
+            const v = p1.map((x, i) => x - p0[i]);
+            const w = rayDerivative(launchRay(pos, dir, a), a).slice(0, 3);
+            const nv = Math.hypot(...v), nw = Math.hypot(...w);
+            v.forEach((x, i) => expect(x / nv).toBeCloseTo(w[i] / nw, 6));
+        }
+    });
+
+    it('follows the same rays as the Kerr–Schild integrator', () => {
+        for (const a of [0, FILM_SPIN, MAX_SPIN]) {
+            for (const { pos, dir } of rays) {
+                // The step the shader takes at "high", against a fine one.
+                const fast = traceMino(pos, dir, a, { scale: 0.17 });
+                const slow = traceRay(pos, dir, a, { scale: 0.01, escape: 4000 });
+                expect(fast.fate).toBe(slow.fate);
+                expect(fast.steps).toBeLessThan(120);
+                const inDisk = (c) => c.r > iscoRadius(a) && c.r < 15;
+                const c1 = fast.crossings.filter(inDisk)[0], c2 = slow.crossings.filter(inDisk)[0];
+                if (c1 && c2) expect(Math.hypot(c1.x - c2.x, c1.y - c2.y)).toBeLessThan(0.03);
+                if (fast.fate === 'escaped') {
+                    const v = rayDerivative(slow.state, a).slice(0, 3);
+                    const n = Math.hypot(...v);
+                    // Within a pixel or so of the same place on the sky.
+                    expect(Math.hypot(...v.map((x, i) => x / n - fast.dir[i]))).toBeLessThan(3e-3);
+                }
+            }
+        }
+    });
+
+    it('has the closed-form shadow edges', () => {
+        const edge = (a, sign) => {
+            let lo = 0.5, hi = 9;
+            for (let i = 0; i < 26; i++) {
+                const m = (lo + hi) / 2;
+                if (traceMino([-4000, sign * m, 0], [1, 0, 0], a, { scale: 0.05 }).fate === 'captured') lo = m; else hi = m;
+            }
+            return lo;
+        };
+        expect(edge(0, 1)).toBeCloseTo(3 * Math.sqrt(3), 2);
+        const { prograde, retrograde } = criticalImpact(0.9);
+        expect(edge(0.9, 1)).toBeCloseTo(retrograde, 2);
+        expect(edge(0.9, -1)).toBeCloseTo(prograde, 2);
+    });
+
+    it('has the textbook photon orbits', () => {
+        expect(photonOrbit(0)).toBeCloseTo(3, 12);
+        expect(photonOrbit(1)).toBeCloseTo(1, 6);
+        // Between the horizon and the disk, so stopping there loses nothing.
+        for (const a of [0, FILM_SPIN, MAX_SPIN]) {
+            expect(photonOrbit(a)).toBeGreaterThan(horizonRadius(a));
+            expect(photonOrbit(a)).toBeLessThan(iscoRadius(a));
+        }
     });
 });
 

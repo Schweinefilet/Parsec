@@ -27,8 +27,9 @@ export const STASHED_EXOTIC = ['neutron-star', 'roche', 'ring', 'hl-tau'];
 
 export const EXOTIC = {
     wormhole: {
-        // Units of the throat radius.
-        base: { stepScale: 0.03, maxSteps: 700 },
+        // Units of the throat radius. Its step is in radians of the ray's
+        // sweep, as the disruption's and Gargantua's are.
+        base: { stepScale: 0.15, maxSteps: 700 },
         minDist: 1.6, maxDist: 40,
         exposure: 1.4,
         shots: {
@@ -54,7 +55,7 @@ export const EXOTIC = {
         start: { dist: 70, az: 0.4, el: 10 * DEG, fov: 40 * DEG },
     },
     binary: {
-        base: { stepScale: 0.05, maxSteps: 900 },
+        base: { stepScale: 0.18, maxSteps: 900 },
         minDist: 14, maxDist: 160,
         exposure: 1.2,
         // The galaxy's bright core straight behind the pair, its band along
@@ -118,8 +119,8 @@ export const EXOTIC = {
         start: { dist: 320, az: -0.6, el: 80 * DEG, fov: 40 * DEG },
     },
     tde: {
-        // In M: Kerr at a = 0, as the neutron star.
-        base: { stepScale: 0.04, maxSteps: 800 },
+        // In M: Kerr at a = 0, which keeps every ray in a plane.
+        base: { stepScale: 0.12, maxSteps: 800 },
         minDist: 14, maxDist: 1500,
         exposure: 0.85,
         shots: {

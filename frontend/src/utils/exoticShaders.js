@@ -13,14 +13,18 @@
 //   WR 104        utils/pinwheel.js     (flat space, marched)
 //   Ring Nebula   utils/planetaryNebula.js (flat space, marched, lines not
 //                 blackbodies)
-//   disruption    utils/tidalDisruption.js (Kerr at a = 0; the debris a
+//   disruption    utils/tidalDisruption.js (kerr.js at a = 0; the debris a
 //                 raster, utils/debrisRaster.js, read where rays cross it)
+//
+// Noise that only turns or drifts is painted into a texture once and looked up
+// (utils/exoticBake.js, from the *_GLSL chunks here).
 //
 // None of them may call texture() (blackbody, sky) inside a long loop or a
 // branch it can skip: ANGLE's D3D compiler unrolls the loop or flattens the
 // branch, and the frame costs everything the branch was meant to skip.
 
 import { SIMPLEX, COLOUR_GLSL, SKY_GLSL, KERR_GLSL } from './gargantuaShaders';
+import { CLUMP_PERIODS } from './pinwheel';
 import { GAPS, PLANETS } from './protoplanetaryDisk';
 
 /** Upper bound on every integration loop; `uMaxSteps` picks the real count. */
@@ -56,19 +60,13 @@ uniform vec2 uBlackbodyRange;
 uniform mat3 uSkyRot;
 uniform float uStarGain;
 uniform float uMilkyWay;
+uniform samplerCube uSkyMap;
 
 ${SIMPLEX}
 
 ${COLOUR_GLSL}
 
 ${SKY_GLSL}
-
-// One NaN pixel is enough to black out the whole frame: the bloom blurs it
-// into every pixel round it, and then into the rest. Every shader's output
-// goes through this.
-vec3 sane(vec3 c) {
-    return any(isnan(c)) || any(isinf(c)) ? vec3(0.0) : max(c, vec3(0.0));
-}
 
 vec3 primaryRay() {
     vec2 ndc = (gl_FragCoord.xy / uResolution) * 2.0 - 1.0;
@@ -79,19 +77,10 @@ vec3 primaryRay() {
 
 // ── wormhole ────────────────────────────────────────────────────────────────
 
-export const WORMHOLE_FRAG = /* glsl */ `
-${HEADER}
-
-uniform float uThroat;   // b
-uniform float uCamL;     // the camera's signed ℓ; < 0 is the other universe
+// What glows in the other universe: painted into `uOtherMap` once.
+export const OTHER_SKY_GLSL = /* glsl */ `
 uniform mat3 uOtherRot;  // the other universe's sky, turned differently
 uniform vec3 uGalaxyDir; // where its big galaxy sits
-
-// utils/wormhole.js wormholeDerivative(), on the GPU. State (ℓ, φ, p_ℓ).
-vec3 wormDeriv(vec3 s, float h) {
-    float r2 = s.x * s.x + uThroat * uThroat;
-    return vec3(s.z, h / r2, h * h * s.x / (r2 * r2));
-}
 
 // A spiral galaxy seen at a slant: an exponential disk with two log-spiral
 // arms, a yellow bulge, blue arms knotted with pink star-forming regions.
@@ -117,17 +106,29 @@ vec3 galaxy(vec3 d) {
     return col * (1.0 - 0.5 * dust) * 0.9;
 }
 
-// The universe on the far side: different stars, a warmer Milky Way, and a
+// Dense, glowing gas everywhere, rose and teal clouds over the stars, and a
 // galaxy close enough to fill a good part of the view through the throat.
-vec3 otherSky(vec3 dir) {
+vec3 otherGas(vec3 dir) {
     vec3 d = uOtherRot * dir;
-    vec3 col = sky(transpose(uSkyRot) * d) * vec3(1.15, 0.92, 0.78);
-    // Dense, glowing gas everywhere: rose and teal clouds over the stars.
     float n1 = fbm(d * 1.6 + 3.0, 5);
     float n2 = fbm(d * 2.7 - 8.0, 5);
-    col += vec3(0.85, 0.32, 0.45) * pow(max(n1 + 0.15, 0.0), 1.6) * 0.32;
+    vec3 col = vec3(0.85, 0.32, 0.45) * pow(max(n1 + 0.15, 0.0), 1.6) * 0.32;
     col += vec3(0.18, 0.55, 0.75) * pow(max(n2 + 0.05, 0.0), 1.8) * 0.22;
     return col + galaxy(dir) * 2.2;
+}
+`;
+
+export const WORMHOLE_FRAG = /* glsl */ `
+${HEADER}
+
+uniform float uThroat;   // b
+uniform float uCamL;     // the camera's signed ℓ; < 0 is the other universe
+uniform mat3 uOtherRot;  // the other universe's sky, turned differently
+uniform samplerCube uOtherMap;
+
+// The universe on the far side: different stars, a warmer Milky Way.
+vec3 otherSky(vec3 dir) {
+    return skyAt(uOtherRot * dir) * vec3(1.15, 0.92, 0.78) + textureLod(uOtherMap, dir, 0.0).rgb;
 }
 
 void main() {
@@ -143,30 +144,30 @@ void main() {
     vec3 eT = st > 1e-6 ? tv / st
         : normalize(cross(eOut, abs(eOut.z) < 0.9 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0)));
 
-    float l0 = uCamL;
-    float h = sqrt(l0 * l0 + b * b) * st;
-    vec3 s = vec3(l0, 0.0, c);
-    float side = l0 >= 0.0 ? 1.0 : -1.0;
-
+    // utils/wormhole.js tracePendulum(): ℓ = b tan α turns the ray into a
+    // pendulum, α'' = h² sin α cos α, whose swing ends at α = ±π/2, which is
+    // infinity on either side; it has gone round by h times the time it took.
+    float h = sqrt(uCamL * uCamL / (b * b) + 1.0) * st;
+    float al = atan(uCamL, b);
+    float va = c;
+    float phi = 0.0;
+    float dt = uStepScale / sqrt(1.0 + h * h);
+    float over = 0.0;
     for (int i = 0; i < MAX_STEPS; i++) {
         if (i >= uMaxSteps) break;
-        side = s.x >= 0.0 ? 1.0 : -1.0;
-        if (abs(s.x) > uEscape && side * s.z > 0.0) break;
-        float dl = uStepScale * clamp(sqrt(s.x * s.x + b * b), b, 40.0 * b);
-        vec3 k1 = wormDeriv(s, h);
-        vec3 k2 = wormDeriv(s + 0.5 * dl * k1, h);
-        vec3 k3 = wormDeriv(s + 0.5 * dl * k2, h);
-        vec3 k4 = wormDeriv(s + dl * k3, h);
-        s += (dl / 6.0) * (k1 + 2.0 * k2 + 2.0 * k3 + k4);
+        float f1 = 0.5 * h * h * sin(2.0 * al);
+        float f2 = 0.5 * h * h * sin(2.0 * (al + 0.5 * dt * va + 0.125 * dt * dt * f1));
+        float f3 = 0.5 * h * h * sin(2.0 * (al + dt * va + 0.5 * dt * dt * f2));
+        al += dt * va + (dt * dt / 6.0) * (f1 + 2.0 * f2);
+        va += (dt / 6.0) * (f1 + 4.0 * f2 + f3);
+        phi += h * dt;
+        over = abs(al) - 1.57079633;
+        if (over >= 0.0) break;
     }
-    side = s.x >= 0.0 ? 1.0 : -1.0;
-
-    // utils/wormhole.js exitDirection().
-    float r = sqrt(s.x * s.x + b * b);
-    float psiOut = atan(h / r, side * s.z);
-    vec3 er = cos(s.y) * eOut + sin(s.y) * eT;
-    vec3 ep = -sin(s.y) * eOut + cos(s.y) * eT;
-    vec3 dir = normalize(cos(psiOut) * side * er + sin(psiOut) * ep);
+    // Back up from past infinity to it.
+    phi -= atan(h * max(over, 0.0), abs(va));
+    float side = al >= 0.0 ? 1.0 : -1.0;
+    vec3 dir = side * (cos(phi) * eOut + sin(phi) * eT);
 
     outColor = vec4(sane(side > 0.0 ? sky(dir) : otherSky(dir)), 1.0);
 }
@@ -208,7 +209,7 @@ float beamProfile(vec3 xr, float r, vec3 axis) {
     if (c <= 0.0) return 0.0;
     float th = sqrt(max(2.0 * (1.0 - c), 0.0));
     float core = exp(-th * th / 0.0016);
-    float cone = exp(-pow((th - 0.11) / 0.025, 2.0)) * 0.45;
+    float cone = exp(-sq((th - 0.11) / 0.025)) * 0.45;
     return core + cone;
 }
 vec3 beamGlow(vec3 x0, vec3 x1) {
@@ -332,6 +333,14 @@ void main() {
 
 // ── binary black hole ───────────────────────────────────────────────────────
 
+// The circumbinary disk's turbulence, painted into `uDiskMap` once: angle
+// across, radius up, on two seeds.
+export const BINARY_DISK_GLSL = /* glsl */ `
+float diskNoise(float r, float ang, float seed) {
+    return fbm(vec3(cos(ang) * 2.2, sin(ang) * 2.2, r * 0.35 + seed), 5);
+}
+`;
+
 export const BINARY_FRAG = /* glsl */ `
 ${HEADER}
 
@@ -341,17 +350,21 @@ uniform float uDisk;      // 0..1, the circumbinary disk
 uniform float uDiskIn;
 uniform float uDiskOut;
 uniform float uDiskTemp;
+uniform sampler2D uDiskMap;
 
 // utils/binaryHole.js binaryAcceleration(), on the GPU.
-vec3 pullFrom(vec4 hole, vec3 x, vec3 v) {
+vec3 pullFrom(vec4 hole, vec3 x, vec3 v, float v2) {
     if (hole.w <= 0.0) return vec3(0.0);
     vec3 d = x - hole.xyz;
     float r2 = dot(d, d);
-    vec3 hv = cross(d, v);
-    return (-3.0 * hole.w * dot(hv, hv) / (r2 * r2 * sqrt(r2))) * d;
+    // h² = |d × v|², by Lagrange's identity.
+    float dv = dot(d, v);
+    float i2 = 1.0 / r2;
+    return (-3.0 * hole.w * (r2 * v2 - dv * dv) * i2 * i2 * inversesqrt(r2)) * d;
 }
 vec3 pull(vec3 x, vec3 v) {
-    return pullFrom(uHole1, x, v) + pullFrom(uHole2, x, v);
+    float v2 = dot(v, v);
+    return pullFrom(uHole1, x, v, v2) + pullFrom(uHole2, x, v, v2);
 }
 
 // Gas circling the pair, well outside it, where the two pulls blur into one.
@@ -368,8 +381,9 @@ vec4 shadeDisk(vec3 x) {
     float w1 = 1.0 - abs(2.0 * t1 / P - 1.0);
     float ang = atan(x.y, x.x);
     float a1 = ang - omega * t1, a2 = ang - omega * t2;
-    float d1 = fbm(vec3(cos(a1) * 2.2, sin(a1) * 2.2, r * 0.35), 5);
-    float d2 = fbm(vec3(cos(a2) * 2.2, sin(a2) * 2.2, r * 0.35 + 31.0), 5);
+    float row = (r - uDiskIn) / (uDiskOut - uDiskIn);
+    float d1 = textureLod(uDiskMap, vec2(a1 / 6.2831853, row), 0.0).r;
+    float d2 = textureLod(uDiskMap, vec2(a2 / 6.2831853, row), 0.0).g;
     float dens = smoothstep(-0.4, 0.6, mix(d2, d1, w1)) * (0.7 + 0.3 * sin(r * 1.7));
     float T = uDiskTemp * pow(r / uDiskIn, -0.75);
     vec3 col = blackbody(T) * pow(uDiskIn / r, 2.0) * 1.6;
@@ -393,8 +407,10 @@ void main() {
         if (length(x) > uEscape && dot(x, v) > 0.0) { escaped = true; break; }
 
         float near = min(d1 / uHole1.w, uHole2.w > 0.0 ? d2 / uHole2.w : 1e9);
-        float h = uStepScale * clamp(near - 1.0, 0.08, 30.0) * mMin;
-        h = min(h, 0.1 * length(x) + 1.0);
+        // utils/binaryHole.js binaryStep(): in proportion to the distance, all
+        // the way out, and up to twice that far from both holes, where the
+        // ray is nearly straight.
+        float h = uStepScale * max(near - 1.0, 0.08) * clamp(near / 30.0, 1.0, 2.0) * mMin;
 
         vec3 a1 = pull(x, v);
         vec3 x2 = x + 0.5 * h * v, v2 = v + 0.5 * h * a1;
@@ -407,8 +423,17 @@ void main() {
         vec3 vn = v + (h / 6.0) * (a1 + 2.0 * a2 + 2.0 * a3 + a4);
 
         if (uDisk > 0.0 && x.z * xn.z < 0.0) {
+            // Out at the disk the steps are long: cross it on the cubic
+            // through both ends, not on the chord.
             float t = x.z / (x.z - xn.z);
-            vec4 d = shadeDisk(mix(x, xn, t));
+            vec3 m0 = h * v, m1 = h * vn;
+            vec3 c2 = 3.0 * (xn - x) - 2.0 * m0 - m1, c3 = m0 + m1 - 2.0 * (xn - x);
+            for (int k = 0; k < 2; k++) {
+                float fz = x.z + t * (m0.z + t * (c2.z + t * c3.z));
+                float dz = m0.z + t * (2.0 * c2.z + 3.0 * t * c3.z);
+                if (abs(dz) > 1e-6) t = clamp(t - fz / dz, 0.0, 1.0);
+            }
+            vec4 d = shadeDisk(x + t * (m0 + t * (c2 + t * c3)));
             col += trans * d.rgb * d.a;
             trans *= 1.0 - d.a;
             if (trans < 0.004) break;
@@ -624,7 +649,7 @@ vec4 diskSample(vec3 p) {
     // downstream along it, puffed up above the plane with the bulge.
     float sd = mod(phi - uSpotPhi + 3.14159265, 6.2831853) - 3.14159265;
     float along = sd > 0.0 ? sd / 0.6 : -sd / 0.2;
-    float spot = exp(-along * along) * exp(-pow((x - 0.95) / 0.06, 2.0));
+    float spot = exp(-along * along) * exp(-sq((x - 0.95) / 0.06));
     T = mix(T, 15000.0, spot);
     ext *= 1.0 + 2.0 * spot;
 
@@ -1073,8 +1098,26 @@ void main() {
 
 // ── WR 104's pinwheel ───────────────────────────────────────────────────────
 
+// How clumped the dust is, by when it left (in orbits) and where round the
+// cone: painted into `uClumps` once, since a clump keeps both all its life.
+// The pattern repeats every `span` orbits, so the clock can wrap without a
+// jump: over the last quarter orbit it fades into what came before zero.
+export const CLUMP_GLSL = /* glsl */ `
+float clumps(float orbit, float beta, float span) {
+    vec2 c = vec2(cos(beta), sin(beta)) * 2.2;
+    float n = fbm(vec3(orbit * 11.0, c), 3);
+    float k = smoothstep(span - 0.25, span, orbit);
+    if (k > 0.0) {
+        n = mix(n, fbm(vec3((orbit - span) * 11.0, c), 3), k) / sqrt(k * k + (1.0 - k) * (1.0 - k));
+    }
+    return 0.25 + 1.5 * smoothstep(-0.35, 0.55, n);
+}
+`;
+
 export const PINWHEEL_FRAG = /* glsl */ `
 ${HEADER}
+
+#define CLUMP_PERIODS ${CLUMP_PERIODS}.0
 
 uniform float uTheta;   // the cone's half-angle
 uniform float uWidth;   // the dust shell's angular thickness
@@ -1083,34 +1126,34 @@ uniform float uPeriod;  // days
 uniform float uSkew;    // how far the cone trails the orbit
 uniform float uR0;      // where dust forms
 uniform float uRMax;
-uniform float uDays;    // time, wrapped to a period
+uniform float uDays;    // time, wrapped to CLUMP_PERIODS orbits
+uniform sampler2D uClumps;
 uniform vec3 uStarA;    // the Wolf–Rayet star
 uniform vec3 uStarB;    // the O/B star
 uniform float uGain;
 
-// utils/pinwheel.js coneAxis(): in the orbital plane, trailing the orbit a
-// little because the stars move while the wind crosses the gap.
-vec3 coneAxis(float tau) {
+// Where x is against the dust shell: when what is there left (utils/pinwheel.js
+// coneAxis() is the way the cone pointed then, trailing the orbit a little
+// because the stars move while the wind crosses the gap) and its angle off
+// the cone's axis.
+float offAxis(vec3 x, float r, out float tau, out vec2 ax) {
+    tau = uDays - r / uV;
     float a = 6.2831853 * tau / uPeriod - uSkew;
-    return vec3(cos(a), sin(a), 0.0);
+    ax = vec2(cos(a), sin(a));
+    return acos(clamp(dot(x.xy, ax) / r, -1.0, 1.0));
 }
 
-// utils/pinwheel.js dustDensity(), clumped, and how far (in angle) x is
-// from the dust shell, for the sphere tracing.
-float dust(vec3 x, float r, out float gap) {
-    float tau = uDays - r / uV;
-    vec3 ax = coneAxis(tau);
-    float c = clamp(dot(x, ax) / r, -1.0, 1.0);
-    float psi = acos(c);
+// utils/pinwheel.js dustDensity(), clumped.
+float dust(vec3 x, float r) {
+    float tau;
+    vec2 ax;
+    float psi = offAxis(x, r, tau, ax);
+    if (abs(psi - uTheta) > 3.0 * uWidth || r < uR0 * 0.9) return 0.0;
     float d = (psi - uTheta) / uWidth;
-    gap = abs(psi - uTheta) - 3.0 * uWidth;
-    if (gap > 0.0 || r < uR0 * 0.9) return 0.0;
     // Where round the cone this parcel left from: with its departure time,
     // fixed for the parcel, so the clumps fly out with the dust.
-    vec3 e2 = vec3(-ax.y, ax.x, 0.0);
-    float beta = atan(x.z, dot(x, e2));
-    float clump = fbm(vec3(tau / uPeriod * 11.0, cos(beta) * 2.2, sin(beta) * 2.2), 3);
-    clump = 0.25 + 1.5 * smoothstep(-0.35, 0.55, clump);
+    float beta = atan(x.z, ax.x * x.y - ax.y * x.x);
+    float clump = textureLod(uClumps, vec2(tau / (uPeriod * CLUMP_PERIODS), beta / 6.2831853), 0.0).r;
     float onset = smoothstep(uR0 * 0.9, uR0 * 1.5, r);
     return exp(-d * d) * onset * clump / (r * r);
 }
@@ -1144,17 +1187,42 @@ void main() {
     if (disc > 0.0) {
         float sq = sqrt(disc);
         float t0 = max(-bq - sq, 0.0), t1 = -bq + sq;
+        // The cone sweeps round in the orbit's plane, so no dust is ever
+        // further from it than the cone is wide: the ray only matters where
+        // it is inside that wedge, z² < k²(x² + y²), between the roots of a
+        // quadratic or outside them.
+        float k = tan(min(uTheta + 3.0 * uWidth, 1.5));
+        float qa = rd.z * rd.z - k * k * dot(rd.xy, rd.xy);
+        float qb = ro.z * rd.z - k * k * dot(ro.xy, rd.xy);
+        float qc = ro.z * ro.z - k * k * dot(ro.xy, ro.xy);
+        float qd = qb * qb - qa * qc;
+        float ga = 1e9, gb = -1e9; // the stretch between, when that is the empty part
+        if (qd > 0.0 && abs(qa) > 1e-7) {
+            float r1 = (-qb - sqrt(qd)) / qa, r2 = (-qb + sqrt(qd)) / qa;
+            if (qa > 0.0) {
+                t0 = max(t0, r1);
+                t1 = min(t1, r2);
+            } else {
+                ga = r2;
+                gb = r1;
+            }
+        } else if (qa > 0.0) {
+            t1 = t0;
+        }
         // How fast the spiral's angle changes along r: the sphere tracing's
         // speed limit.
         float turn = 6.2831853 / (uV * uPeriod);
         float t = t0;
         float first = jit;
         for (int i = 0; i < MAX_STEPS; i++) {
+            if (t > ga && t < gb) t = gb;
             if (i >= uMaxSteps || t >= t1) break;
             vec3 x = ro + t * rd;
             float r = max(length(x), 1e-3);
-            float gap;
-            float rho = dust(x, r, gap);
+            float tau;
+            vec2 ax;
+            // How far, in angle, from the shell.
+            float gap = abs(offAxis(x, r, tau, ax) - uTheta) - 3.0 * uWidth;
             float dt = clamp(uStepScale * r, 0.25, 30.0);
             if (gap > 0.0) {
                 dt = max(dt, 0.7 * gap / (turn + 1.0 / r));
@@ -1167,8 +1235,7 @@ void main() {
                 first = 1.0;
                 vec3 xm = ro + (t + 0.5 * dt) * rd;
                 float rm = length(xm);
-                float g2;
-                I += dust(xm, rm, g2) * kBand(rm) * dt;
+                I += dust(xm, rm) * kBand(rm) * dt;
             }
             t += dt;
         }
@@ -1241,7 +1308,7 @@ float density(vec3 p, float s, float r, vec3 n, float arcs) {
 // Past the shell, the halo: older, thinner gas, still lit, glowing mostly
 // in hydrogen and nitrogen.
 void zones(float s, out float he2, out float o3, out float h, out float n2) {
-    float front = exp(-pow((s - 1.02) / 0.08, 2.0));
+    float front = exp(-sq((s - 1.02) / 0.08));
     float halo = smoothstep(uHaloR.x - 0.12, uHaloR.x, s);
     he2 = 1.0 - smoothstep(0.55, 0.8, s);
     o3 = 1.0 - smoothstep(0.88, 1.02, s) + 0.25 * halo;
@@ -1360,7 +1427,6 @@ void main() {
 export const TDE_FRAG = /* glsl */ `
 ${HEADER}
 
-uniform float uSpin;        // 0: the debris stays in one plane only round a Schwarzschild hole
 uniform sampler2D uDebris;  // utils/debrisRaster.js: Σ, ΣT, Σvx, Σvy over ln r × angle
 uniform vec2 uLogR;         // its ln r range
 uniform float uDebrisGain;
@@ -1370,13 +1436,6 @@ uniform vec3 uStarAxis;     // the line to the hole, which the tide stretches it
 uniform float uStarStretch;
 uniform float uStarFade;    // 1 whole, 0 gone
 uniform float uStarTemp;
-
-${KERR_GLSL}
-
-float stepSize(float r) {
-    float h = uStepScale * max(r - 1.8, 0.06) * clamp(r / 3.0, 1.0, 6.0);
-    return min(h, 0.1 * r + 1.0);
-}
 
 float erfApprox(float x) {
     float x2 = x * x;
@@ -1394,40 +1453,50 @@ float debrisH(float r) {
 // The debris's light and how much it blocks, over one step x0 → x1. Its
 // vertical profile is a Gaussian integrated exactly along the step (a coarse
 // step through a thin layer otherwise bands); its surface density,
-// temperature and velocity come from the raster at the step's middle, a few
-// times along a long step.
+// temperature and velocity come from the raster, every raster texel or so
+// along the part of the step inside the layer.
 vec4 debris(vec3 x0, vec3 x1, vec3 dir) {
-    float H0 = debrisH(length(x0.xy)), H1 = debrisH(length(x1.xy));
-    if ((x0.z > 4.0 * H0 && x1.z > 4.0 * H1) || (x0.z < -4.0 * H0 && x1.z < -4.0 * H1)) return vec4(0.0, 0.0, 0.0, 1.0);
-    float len = length(x1 - x0);
-    float rm = length(0.5 * (x0.xy + x1.xy));
-    int n = int(clamp(ceil(len / (0.04 * rm + 0.25)), 1.0, 6.0));
+    float reach = 4.0 * max(debrisH(length(x0.xy)), debrisH(length(x1.xy)));
+    if (min(x0.z, x1.z) > reach || max(x0.z, x1.z) < -reach) return vec4(0.0, 0.0, 0.0, 1.0);
+    // The part of the step inside the layer.
+    float dzAll = x1.z - x0.z;
+    float ta = 0.0, tb = 1.0;
+    if (abs(dzAll) > 1e-6) {
+        float t0 = (-reach - x0.z) / dzAll, t1 = (reach - x0.z) / dzAll;
+        ta = clamp(min(t0, t1), 0.0, 1.0);
+        tb = clamp(max(t0, t1), 0.0, 1.0);
+    }
+    vec3 a0 = mix(x0, x1, ta), a1 = mix(x0, x1, tb);
+    float len = length(a1 - a0);
+    float rm = length(0.5 * (a0.xy + a1.xy));
+    int n = int(clamp(ceil(len / (0.035 * rm + 0.25)), 1.0, 24.0));
     vec3 col = vec3(0.0);
     float trans = 1.0;
-    for (int k = 0; k < 6; k++) {
-        if (k >= n) break;
-        vec3 a = mix(x0, x1, float(k) / float(n));
-        vec3 b = mix(x0, x1, float(k + 1) / float(n));
-        vec3 m = 0.5 * (a + b);
+    vec3 step1 = (a1 - a0) / float(n);
+    float ds = len / float(n);
+    for (int k = 0; k < 24; k++) {
+        if (k >= n || trans < 0.004) break;
+        vec3 a = a0 + float(k) * step1;
+        vec3 m = a + 0.5 * step1;
         float r = length(m.xy);
         if (r < 2.0) continue;
-        float H = debrisH(r);
-        float dz = b.z - a.z;
-        float ds = length(b - a);
-        float lineInt = abs(dz) > 1e-3 * H
-            ? ds / abs(dz) * H * 0.8862269 * abs(erfApprox(b.z / H) - erfApprox(a.z / H))
-            : ds * exp(-m.z * m.z / (H * H));
-        if (lineInt < 1e-5) continue;
         float u = (log(r) - uLogR.x) / (uLogR.y - uLogR.x);
         if (u <= 0.0 || u >= 1.0) continue;
-        float v = atan(m.y, m.x) / 6.2831853 + 0.5;
-        vec4 tex = textureLod(uDebris, vec2(u, v), 0.0);
+        // Most of the plane is empty: look before working anything out.
+        vec4 tex = textureLod(uDebris, vec2(u, atan(m.y, m.x) / 6.2831853 + 0.5), 0.0);
         float sig = tex.r;
         if (sig < 1e-9) continue;
+        float H = debrisH(r);
+        float lineInt = abs(step1.z) > 1e-3 * H
+            ? ds / abs(step1.z) * H * 0.8862269 * abs(erfApprox((a.z + step1.z) / H) - erfApprox(a.z / H))
+            : ds * exp(-m.z * m.z / (H * H));
+        if (lineInt < 1e-5) continue;
         float T = tex.g / sig;
         vec2 vel = tex.ba / sig;
         // What fraction of the layer's column this stretch crosses.
-        float col1 = sig * lineInt / (1.7724539 * H);
+        // Rays are let go at uEscape: fade the debris out short of there, or it
+        // ends at a hard edge wherever their last steps happened to stop.
+        float col1 = sig * lineInt / (1.7724539 * H) * (1.0 - smoothstep(0.85, 1.0, r / uEscape));
         float alpha = 1.0 - exp(-uKappa * col1);
         // Doppler shift and beaming (utils/tidalDisruption.js gives the
         // velocity in coordinate time; the frame at rest here runs slow by
@@ -1467,29 +1536,46 @@ float hitStar(vec3 x0, vec3 x1) {
 void main() {
     vec3 n = primaryRay();
     vec3 x = uCamPos;
-    vec3 p = launch(x, n);
     vec3 col = vec3(0.0);
     float trans = 1.0;
-    vec3 v = n;
     bool escaped = false;
     float glowBest = 1e9;
 
+    // Round a hole that doesn't spin a ray stays in one plane, where w = 1/r
+    // against the angle φ it has swept is w'' = 3w² − w, exactly
+    // (utils/kerr.js traceMino() at a = 0, with J times its clock for φ).
+    float r0 = length(x);
+    vec3 e1 = x / r0;
+    // The ray's direction in Kerr–Schild coordinates: launch() at a = 0.
+    float ln = dot(e1, n);
+    float f = 2.0 / r0;
+    float A = 1.0 - f * ln * ln;
+    float k = (f * ln + sqrt(f * f * ln * ln + A * (1.0 + f))) / A;
+    float vr = k * ln - f * (1.0 + k * ln);
+    vec3 side = n - ln * e1;
+    float sl = max(length(side), 1e-5);
+    vec3 e2 = side / sl;
+    float w = 1.0 / r0;
+    float dw = -vr / (r0 * k * sl);
+    float phi = 0.0;
+
     for (int i = 0; i < MAX_STEPS; i++) {
         if (i >= uMaxSteps) { escaped = true; break; }
-        float r = blRadius(x);
-        if (r < 2.02) break;
-        if (r > uEscape && dot(x, p) > 0.0) { escaped = true; break; }
+        if (w > 0.495) break;
+        if (dw < 0.0 && w * uEscape < 1.0) { escaped = true; break; }
 
-        float h = stepSize(r);
-        vec3 k1x, k1p, k2x, k2p, k3x, k3p, k4x, k4p;
-        rayDeriv(x, p, k1x, k1p);
-        rayDeriv(x + 0.5 * h * k1x, p + 0.5 * h * k1p, k2x, k2p);
-        rayDeriv(x + 0.5 * h * k2x, p + 0.5 * h * k2p, k3x, k3p);
-        rayDeriv(x + h * k3x, p + h * k3p, k4x, k4p);
-        vec3 xn = x + (h / 6.0) * (k1x + 2.0 * k2x + 2.0 * k3x + k4x);
-        vec3 pn = p + (h / 6.0) * (k1p + 2.0 * k2p + 2.0 * k3p + k4p);
-        v = k4x;
-        vec3 dir = -normalize(v);
+        // Never so long that a ray aimed straight at the hole skips it.
+        float h = min(uStepScale / (1.0 + 2.0 * w), (0.4 * w + 0.004) / abs(dw));
+        float f1 = w * (3.0 * w - 1.0);
+        float w2 = w + 0.5 * h * dw + 0.125 * h * h * f1;
+        float f2 = w2 * (3.0 * w2 - 1.0);
+        float w3 = w + h * dw + 0.5 * h * h * f2;
+        float f3 = w3 * (3.0 * w3 - 1.0);
+        w += h * dw + (h * h / 6.0) * (f1 + 2.0 * f2);
+        dw += (h / 6.0) * (f1 + 4.0 * f2 + f3);
+        phi += h;
+        vec3 xn = (cos(phi) * e1 + sin(phi) * e2) / max(w, 2e-4);
+        vec3 dir = normalize(x - xn);
 
         vec4 d = debris(x, xn, dir);
         col += trans * d.rgb;
@@ -1512,14 +1598,17 @@ void main() {
         }
         if (trans < 0.004) break;
         x = xn;
-        p = pn;
     }
 
     if (uStarFade > 0.0) {
         float gR = uStar.w * 5.0;
         col += uStarFade * blackbody(uStarTemp) * 0.5 * exp(-glowBest * glowBest / (gR * gR));
     }
-    if (escaped && trans > 0.004) col += trans * sky(normalize(v));
+    if (escaped && trans > 0.004) {
+        // The rest of the way out to w = 0, all but harmonic from here.
+        phi += atan(w, -dw);
+        col += trans * sky(cos(phi) * e1 + sin(phi) * e2);
+    }
     outColor = vec4(sane(col), 1.0);
 }
 `;

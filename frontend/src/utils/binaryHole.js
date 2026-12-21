@@ -64,9 +64,13 @@ function rk4(x, v, holes, h) {
     };
 }
 
-/** Step: proportional to the distance to the nearer hole, like stepSize in kerr.js. */
+/**
+ * Step, in units of the smaller hole's mass: proportional to the distance to
+ * the nearer hole all the way out (a cap here once had rays spend most of
+ * their steps on nearly flat space), and up to twice that far from both.
+ */
 export function binaryStep(dNear, scale) {
-    return scale * Math.min(Math.max(dNear - 1, 0.08), 30);
+    return scale * Math.max(dNear - 1, 0.08) * Math.min(Math.max(dNear / 30, 1), 2);
 }
 
 /** Follow a ray until it falls into a hole or escapes past `escape`. */

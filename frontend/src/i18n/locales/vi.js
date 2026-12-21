@@ -370,7 +370,7 @@ export const vi = {
         perf: '{fps} khung/giây · {mp} megapixel',
         credit: 'Theo James, von Tunzelmann, Franklin & Thorne (2015), bài báo đứng sau hình ảnh của bộ phim. 1 M là một bán kính hấp dẫn, khoảng 1 AU với hố đen nặng 100 triệu Mặt Trời.',
         desktopTitle: 'Dành cho máy tính',
-        desktopBody: 'Mỗi điểm ảnh ở đây theo một tia sáng qua không-thời gian cong, hàng trăm bước mỗi tia, nhiều lần mỗi giây. Điện thoại sẽ nóng và chậm.',
+        desktopBody: 'Mỗi điểm ảnh ở đây theo một tia sáng qua không-thời gian cong, hàng chục bước mỗi tia, nhiều lần mỗi giây. Điện thoại sẽ nóng và chậm.',
         runAnyway: 'Vẫn chạy',
         lostTitle: 'Card đồ họa đã bỏ cuộc',
         lostBody: 'Mức chất lượng đó vượt quá sức của GPU này. Hãy thử thấp hơn một bậc.',
@@ -390,7 +390,7 @@ export const vi = {
         settings: 'Cài đặt cảnh',
         settingsClose: 'Đóng cài đặt cảnh',
         hintSettings: 'Góc quay, cài đặt và chất lượng hiển thị',
-        desktopBody: 'Mỗi điểm ảnh ở đây đi theo một tia sáng riêng, hàng trăm bước mỗi tia, nhiều lần mỗi giây. Điện thoại sẽ nóng và chậm.',
+        desktopBody: 'Mỗi điểm ảnh ở đây đi theo một tia sáng riêng, hàng chục bước mỗi tia, nhiều lần mỗi giây. Điện thoại sẽ nóng và chậm.',
         wormhole: {
             title: 'Lỗ sâu',
             tagline: 'Một đường hầm sang vũ trụ khác, mang hình dạng mà Interstellar đã chọn cho lỗ sâu của mình',

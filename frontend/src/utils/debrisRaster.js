@@ -44,6 +44,12 @@ export function texelArea(R, i) {
     return (Math.PI * (r1 * r1 - r0 * r0)) / R.height;
 }
 
+// The capsules' Gaussian, e^−q out to where they are cut off, as a table: it
+// is looked up a million times a frame.
+const CUT = 4.84;
+const GAUSS_N = 2048;
+const GAUSS = Float64Array.from({ length: GAUSS_N + 1 }, (_, i) => Math.exp((-CUT * (i + 0.5)) / GAUSS_N));
+
 /** Where angle a falls in the rows, fractionally. */
 function row(R, a) {
     return ((a / (2 * Math.PI)) + 0.5) * R.height - 0.5;
@@ -65,7 +71,7 @@ export function addCapsule(R, x0, y0, x1, y1, w, mass, T, vx, vy) {
     // The closest the segment comes to the hole.
     let s = len2 > 0 ? -(x0 * dx + y0 * dy) / len2 : 0;
     s = Math.min(Math.max(s, 0), 1);
-    const near = Math.hypot(x0 + s * dx, y0 + s * dy);
+    const near = Math.sqrt((x0 + s * dx) ** 2 + (y0 + s * dy) ** 2);
     const r0 = Math.hypot(x0, y0), r1 = Math.hypot(x1, y1);
     // Out to 2.2 widths, where the Gaussian is down to 0.8%.
     const rLo = Math.max(near - 2.2 * w, R.rMin);
@@ -89,20 +95,27 @@ export function addCapsule(R, x0, y0, x1, y1, w, mass, T, vx, vy) {
         jHi = Math.ceil(row(R, Math.max(a0, a1) + pad));
         if (jHi - jLo >= R.height) { jLo = 0; jHi = R.height - 1; }
     }
-    const inv = 1 / (w * w);
-    const d = R.data;
+    // Along a row the texel is r(cos, sin), so its distances from the segment
+    // are short polynomials in r.
+    const inv = (GAUSS_N / CUT) / (w * w);
+    const perLen = len2 > 0 ? 1 / len2 : 0;
+    const start2 = x0 * x0 + y0 * y0;
+    const startAlong = x0 * dx + y0 * dy;
+    const d = R.data, rs = R.r;
     for (let jj = jLo; jj <= jHi; jj++) {
         const j = ((jj % R.height) + R.height) % R.height;
         const c = R.cos[j], sn = R.sin[j];
-        for (let i = iLo; i <= iHi; i++) {
-            const px = R.r[i] * c, py = R.r[i] * sn;
-            let t = len2 > 0 ? ((px - x0) * dx + (py - y0) * dy) / len2 : 0;
-            t = Math.min(Math.max(t, 0), 1);
-            const ex = px - x0 - t * dx, ey = py - y0 - t * dy;
-            const q = (ex * ex + ey * ey) * inv;
-            if (q > 4.84) continue;
-            const sig = norm * Math.exp(-q);
-            const k = (j * R.width + i) * 4;
+        const along = c * dx + sn * dy;
+        const toStart = 2 * (c * x0 + sn * y0);
+        let k = (j * R.width + iLo) * 4;
+        for (let i = iLo; i <= iHi; i++, k += 4) {
+            const ri = rs[i];
+            const p = ri * along - startAlong;
+            let t = p * perLen;
+            t = t < 0 ? 0 : t > 1 ? 1 : t;
+            const q = (ri * (ri - toStart) + start2 + t * (t * len2 - 2 * p)) * inv;
+            if (q >= GAUSS_N) continue;
+            const sig = norm * GAUSS[q > 0 ? q | 0 : 0];
             d[k] += sig;
             d[k + 1] += sig * T;
             d[k + 2] += sig * vx;

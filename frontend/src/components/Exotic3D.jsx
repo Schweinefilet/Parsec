@@ -9,6 +9,7 @@ import { damp, nearestAngle, cameraFrame } from '../utils/gargantuaCamera';
 import { EXOTIC, DEFAULT_SKY, exoticQuality, clampExoticCamera, turnFrame } from '../utils/exoticScenes';
 import { traversePose } from '../utils/wormhole';
 import { positions } from '../utils/roche';
+import { bakeExotic } from '../utils/exoticBake';
 import { createExoticScene } from './exoticSceneSetup';
 
 // The /exotic objects, ray traced per pixel. The same plumbing as
@@ -75,6 +76,7 @@ export default function Exotic3D({ id, settings, shot, onHud, onShotDone, onLost
 
         // ── passes ───────────────────────────────────────────────────────────
         const scene = createExoticScene(sceneId, renderer);
+        const baked = bakeExotic(renderer, sceneId, scene.uniforms);
         const traceUniforms = {
             uResolution: { value: new THREE.Vector2(1, 1) },
             uCamPos: { value: new THREE.Vector3() },
@@ -93,6 +95,7 @@ export default function Exotic3D({ id, settings, shot, onHud, onShotDone, onLost
             uStarGain: { value: 0.6 },
             uMilkyWay: { value: skyDef.milkyWay },
             ...scene.uniforms,
+            ...baked.uniforms,
         };
         const traceMat = new THREE.ShaderMaterial({
             glslVersion: THREE.GLSL3,
@@ -367,6 +370,7 @@ export default function Exotic3D({ id, settings, shot, onHud, onShotDone, onLost
             bloom.dispose();
             bbTex.dispose();
             scene.dispose?.();
+            baked.dispose();
             renderer.dispose();
             renderer.forceContextLoss();
             canvas.remove();

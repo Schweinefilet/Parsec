@@ -42,6 +42,22 @@ describe('binary black hole: one hole on its own is Schwarzschild', () => {
 });
 
 describe('binary black hole: the pair', () => {
+    it('gives the same picture at the step the shader takes', () => {
+        const holes = holePositions(9, 0.7, 0.5, 0.5);
+        for (let i = 0; i < 40; i++) {
+            const y = -14 + 0.7 * i, z = 3 - 0.13 * i;
+            const n = Math.hypot(34, y, z);
+            const dir = [-34 / n, y / n, z / n];
+            const coarse = traceBinaryRay([34, 0, 3], dir, holes, { scale: 0.18, escape: 90 });
+            const fine = traceBinaryRay([34, 0, 3], dir, holes, { scale: 0.02, escape: 90 });
+            expect(coarse.fate).toBe(fine.fate);
+            expect(coarse.steps).toBeLessThan(90);
+            if (fine.fate !== 'escaped') continue;
+            const a = Math.hypot(...coarse.v), b = Math.hypot(...fine.v);
+            expect(Math.hypot(...coarse.v.map((v, k) => v / a - fine.v[k] / b))).toBeLessThan(2e-3);
+        }
+    });
+
     it('sits about its centre of mass', () => {
         const [h1, h2] = holePositions(10, 0.3, 0.6, 0.4);
         expect(h1.c[0] * 0.6 + h2.c[0] * 0.4).toBeCloseTo(0, 12);

@@ -88,49 +88,60 @@ export function constants(x, y, ux, uy) {
 }
 
 /**
- * d/dt of the state [x, y, ux, uy] for a particle of energy E: the
- * geodesic's d²x/dτ² = −x/r³ (1 + 3L²/r²), which is the Schwarzschild
- * radial equation exactly, taken to coordinate time with dτ/dt = (1 − 2/r)/E.
- */
-function deriv(s, E, out) {
-    const [x, y, ux, uy] = s;
-    const r2 = x * x + y * y;
-    const r = Math.sqrt(r2);
-    const L = x * uy - y * ux;
-    const a = -(1 + (3 * L * L) / r2) / (r2 * r);
-    const k = (1 - 2 / r) / E;
-    out[0] = ux * k;
-    out[1] = uy * k;
-    out[2] = a * x * k;
-    out[3] = a * y * k;
-    return out;
-}
-
-const k1 = [0, 0, 0, 0], k2 = [0, 0, 0, 0], k3 = [0, 0, 0, 0], k4 = [0, 0, 0, 0];
-const tmp = [0, 0, 0, 0];
-
-/**
  * Advance one particle by dt of coordinate time, in place, with RK4 at a
  * step that shrinks with r^3/2 (the local orbital time). Returns false if it
  * crossed the horizon.
+ *
+ * What it integrates is the geodesic's d²x/dτ² = −x/r³ (1 + 3L²/r²), which is
+ * the Schwarzschild radial equation exactly, taken to coordinate time with
+ * dτ/dt = (1 − 2/r)/E. Plain numbers rather than arrays: this runs over a
+ * thousand particles, several steps each, every frame.
  */
 export function advance(s, E, dt, accuracy = 0.02) {
+    let x = s[0], y = s[1], ux = s[2], uy = s[3];
     let left = dt;
+    let alive = true;
     while (left > 0) {
-        const r = Math.hypot(s[0], s[1]);
-        if (r < 2.02) return false;
-        const h = Math.min(left, accuracy * Math.pow(r, 1.5) * Math.min(1, (r - 2) / 2 + 0.05));
-        deriv(s, E, k1);
-        for (let i = 0; i < 4; i++) tmp[i] = s[i] + 0.5 * h * k1[i];
-        deriv(tmp, E, k2);
-        for (let i = 0; i < 4; i++) tmp[i] = s[i] + 0.5 * h * k2[i];
-        deriv(tmp, E, k3);
-        for (let i = 0; i < 4; i++) tmp[i] = s[i] + h * k3[i];
-        deriv(tmp, E, k4);
-        for (let i = 0; i < 4; i++) s[i] += (h / 6) * (k1[i] + 2 * k2[i] + 2 * k3[i] + k4[i]);
+        const r = Math.sqrt(x * x + y * y);
+        if (r < 2.02) { alive = false; break; }
+        const h = Math.min(left, accuracy * r * Math.sqrt(r) * Math.min(1, (r - 2) / 2 + 0.05));
+        const h2 = 0.5 * h;
+        // One stage: q is the stage's state, k = (dx, dy, dux, duy)/dt there.
+        let r2 = x * x + y * y, ri = r;
+        let L = x * uy - y * ux;
+        let k = (1 - 2 / ri) / E;
+        let a = (-(1 + (3 * L * L) / r2) / (r2 * ri)) * k;
+        const ax = ux * k, ay = uy * k, au = a * x, av = a * y;
+
+        let qx = x + h2 * ax, qy = y + h2 * ay, qu = ux + h2 * au, qv = uy + h2 * av;
+        r2 = qx * qx + qy * qy; ri = Math.sqrt(r2);
+        L = qx * qv - qy * qu;
+        k = (1 - 2 / ri) / E;
+        a = (-(1 + (3 * L * L) / r2) / (r2 * ri)) * k;
+        const bx = qu * k, by = qv * k, bu = a * qx, bv = a * qy;
+
+        qx = x + h2 * bx; qy = y + h2 * by; qu = ux + h2 * bu; qv = uy + h2 * bv;
+        r2 = qx * qx + qy * qy; ri = Math.sqrt(r2);
+        L = qx * qv - qy * qu;
+        k = (1 - 2 / ri) / E;
+        a = (-(1 + (3 * L * L) / r2) / (r2 * ri)) * k;
+        const cx = qu * k, cy = qv * k, cu = a * qx, cv = a * qy;
+
+        qx = x + h * cx; qy = y + h * cy; qu = ux + h * cu; qv = uy + h * cv;
+        r2 = qx * qx + qy * qy; ri = Math.sqrt(r2);
+        L = qx * qv - qy * qu;
+        k = (1 - 2 / ri) / E;
+        a = (-(1 + (3 * L * L) / r2) / (r2 * ri)) * k;
+
+        const h6 = h / 6;
+        x += h6 * (ax + 2 * bx + 2 * cx + qu * k);
+        y += h6 * (ay + 2 * by + 2 * cy + qv * k);
+        ux += h6 * (au + 2 * bu + 2 * cu + a * qx);
+        uy += h6 * (av + 2 * bv + 2 * cv + a * qy);
         left -= h;
     }
-    return Math.hypot(s[0], s[1]) >= 2.02;
+    s[0] = x; s[1] = y; s[2] = ux; s[3] = uy;
+    return alive && Math.sqrt(x * x + y * y) >= 2.02;
 }
 
 /**
@@ -293,6 +304,8 @@ export function stepEvent(ev, dt, { kappa = 0.45, inflow = 60000, rMax = 1400 } 
     }
     const s = ev.state;
     const one = [0, 0, 0, 0];
+    // Shock heat radiates away over a few orbits.
+    const cooling = Math.exp(-dt / 6000);
     for (let k = 0; k < ev.n; k++) {
         if (ev.alive[k] !== 1) continue;
         for (let i = 0; i < 4; i++) one[i] = s[4 * k + i];
@@ -301,7 +314,7 @@ export function stepEvent(ev, dt, { kappa = 0.45, inflow = 60000, rMax = 1400 } 
             ev.swallowed += ev.weight[k];
             continue;
         }
-        const r = Math.hypot(one[0], one[1]);
+        const r = Math.sqrt(one[0] * one[0] + one[1] * one[1]);
         // Only unbound debris leaves for good; bound debris swinging past
         // the edge of the picture is still coming back.
         if (r > rMax && ev.E[k] >= 1) {
@@ -339,8 +352,7 @@ export function stepEvent(ev, dt, { kappa = 0.45, inflow = 60000, rMax = 1400 } 
             ev.heat[k] += (0.5 * dt) / inflow;
         }
         ev.lastUr[k] = ur;
-        // Shock heat radiates away over a few orbits.
-        ev.heat[k] *= Math.exp(-dt / 6000);
+        ev.heat[k] *= cooling;
         for (let i = 0; i < 4; i++) s[4 * k + i] = one[i];
     }
     return ev;
