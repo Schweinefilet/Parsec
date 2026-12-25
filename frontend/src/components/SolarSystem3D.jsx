@@ -74,7 +74,7 @@ let _exitState = { active: false, cameraPos: null, targetPos: null };
 // Moon, earthshine): enough to read the surface by, well under the lit limb.
 // A term in the moon's own shader rather than a light in the scene, so it costs
 // nothing and touches nothing else in frame.
-const MOON_FILL = 0.075;
+const MOON_FILL = 0.035;
 // A spacecraft has flat panels to read rather than a globe, and no lit limb to
 // outshine, so it gets more.
 const CRAFT_FILL = 0.3;
@@ -2958,7 +2958,8 @@ const SolarSystem3D = ({
             return {
                 x: (_sunProj.x + 1) / 2 * viewW,
                 y: -(_sunProj.y - 1) / 2 * viewH,
-                r: Math.max(9, SUN_RADIUS * sunScale.scale.x * pxPerUnit * 1.25),
+                // Out past the flare round the disc, not just the disc
+                r: Math.max(16, SUN_RADIUS * sunScale.scale.x * pxPerUnit * 1.65),
             };
         };
         const positionLabels = () => {
