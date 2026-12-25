@@ -11,8 +11,9 @@ import {
     HANDOFF, SETTLING, IDLE,
     getTrackerPhase, subscribeTracker, setTrackerPhase,
 } from '../utils/trackerEntry';
-import { useReducedMotion } from '../hooks/useMediaQuery';
+import { useReducedMotion, useIsTouch } from '../hooks/useMediaQuery';
 import { useI18n } from '../i18n';
+import { useGoBack } from '../hooks/useGoBack';
 
 const EARTH_R_KM = 6371;
 
@@ -118,6 +119,8 @@ function hexToRgb(hex) {
 const SatelliteView = () => {
     const { t, bodyName, countryName, num } = useI18n();
     const navigate = useNavigate();
+    const goBack = useGoBack();
+    const isTouch = useIsTouch();
     const [searchParams, setSearchParams] = useSearchParams();
 
     // Which craft is being followed lives in the URL, so a view of Hubble is a
@@ -313,14 +316,11 @@ const SatelliteView = () => {
 
                     {/* ── Header ── */}
                     <PageHeader
-                        // navigate('/') rather than back, the same choice
-                        // NightSkyPage makes and for the same reason: the
-                        // solar system remounts unfocused, finds the exit
-                        // state the hand-off left behind, and pulls the
-                        // camera back out from Earth instead of cutting to a
-                        // wide shot. It is also the only sane answer for
-                        // someone who arrived here on a shared link.
-                        onBack={() => navigate('/')}
+                        // Back to where you came from (hooks/useGoBack.js). If
+                        // that is the solar system, it finds the exit state the
+                        // hand-off left behind and pulls the camera back out
+                        // from Earth instead of cutting to a wide shot.
+                        onBack={goBack}
                         backLabel={t('tracker.back')}
                         title={t('tracker.title')}
                         subtitle={t('tracker.subtitle', { name: bodyName(def.shortName), norad: def.norad })}
@@ -339,8 +339,7 @@ const SatelliteView = () => {
                         dot is drawn in and its current altitude, so choosing one
                         and reading the globe are the same action. */}
                     <div
-                        className="flex items-center gap-2 mb-3"
-                        style={{ overflowX: 'auto', paddingBottom: 2 }}
+                        className="chip-scroller flex items-center gap-2 mb-3"
                         role="group"
                         aria-label={t('tracker.choose')}
                     >
@@ -441,7 +440,7 @@ const SatelliteView = () => {
                             opacity: arriving ? 0 : 1,
                             transition: `opacity ${settleMs}ms ease`,
                         }}>
-                            {t('tracker.orbitCaption', { name: bodyName(def.shortName) })}
+                            {t(isTouch ? 'tracker.orbitCaptionTouch' : 'tracker.orbitCaption', { name: bodyName(def.shortName) })}
                         </p>
                     </div>
                     </div>

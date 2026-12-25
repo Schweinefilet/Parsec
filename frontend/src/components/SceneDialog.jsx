@@ -1,3 +1,5 @@
+import { createElement } from 'react';
+
 /**
  * The centred card a full-bleed page puts up when it needs something before it
  * can go on, or has to stop and explain — the night sky's location ask, the AR
@@ -7,17 +9,17 @@
  *
  * `scrim` dims the scene behind it, for when there is a live one worth keeping
  * in view; `passive` lets pointer events through, for a notice that asks
- * nothing of you.
+ * nothing of you. `titleAs="h1"` when the dialog is all the page there is.
  */
-const SceneDialog = ({ icon: Icon, title, body, scrim, passive, maxWidth, zIndex, children }) => (
+const SceneDialog = ({ icon: Icon, title, body, scrim, passive, maxWidth, zIndex, titleAs = 'p', children }) => (
     <div
         className="scene-dialog"
         data-scrim={scrim || undefined}
         style={{ pointerEvents: passive ? 'none' : undefined, zIndex }}
     >
-        <div className="glass dialog-card" role="dialog" aria-label={title} style={{ maxWidth }}>
+        <div data-label-yield className="glass dialog-card" role="dialog" aria-label={title} style={{ maxWidth }}>
             {Icon && <Icon className="dialog-icon" aria-hidden="true" />}
-            <p className="dialog-title">{title}</p>
+            {createElement(titleAs, { className: 'dialog-title' }, title)}
             {body && <p className="dialog-body">{body}</p>}
             {children}
         </div>

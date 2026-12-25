@@ -12,11 +12,12 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 // iOS orientation-permission gesture rather than fire it standalone — see
 // utils/deviceOrientation.js's own requestPermission().
 
+// Keys for t(), like useObserverLocation's.
 function messageFor(err) {
-    if (err?.name === 'NotAllowedError' || err?.name === 'SecurityError') return 'Permission denied';
-    if (err?.name === 'NotFoundError' || err?.name === 'OverconstrainedError') return 'No camera found';
-    if (err?.name === 'NotReadableError') return 'The camera is in use by another app';
-    return 'Could not use the camera';
+    if (err?.name === 'NotAllowedError' || err?.name === 'SecurityError') return 'nightSky.camDenied';
+    if (err?.name === 'NotFoundError' || err?.name === 'OverconstrainedError') return 'nightSky.camMissing';
+    if (err?.name === 'NotReadableError') return 'nightSky.camBusy';
+    return 'nightSky.camFailed';
 }
 
 export function useCameraStream() {
@@ -39,7 +40,7 @@ export function useCameraStream() {
 
     const request = useCallback(async () => {
         if (typeof navigator.mediaDevices?.getUserMedia !== 'function') {
-            setError('This browser cannot use the camera');
+            setError('nightSky.camUnsupported');
             return null;
         }
         setError(null);

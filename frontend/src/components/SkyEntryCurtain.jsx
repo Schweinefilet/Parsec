@@ -52,7 +52,8 @@ const SkyEntryCurtain = () => {
             after(fadeMs, () => {
                 setShowStars(true);
                 setLookDirection(DEFAULT_AZIMUTH, ARRIVAL_ALTITUDE);
-                navigateRef.current('/sky');
+                // In place of the Earth stop the dive went through (see TrackerHandoff)
+                navigateRef.current('/sky', { replace: true });
                 after(HOLD_MS, () => {
                     setOpaque(false);
                     setShowStars(false);

@@ -1,8 +1,9 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import { Menu, Satellite, Star, Link2, Check, Atom } from 'lucide-react';
 import LanguagePicker from './LanguagePicker';
 import { useI18n } from '../i18n';
+import { useMenuKeys } from '../hooks/useMenuKeys';
 
 /**
  * The mobile header's burger menu — AppShell.jsx's action icons
@@ -34,16 +35,12 @@ const HeaderMenu = ({ onShare, copied, onSkyClick, onTrackerClick, onOpen }) => 
     useEffect(() => {
         if (!open) return;
         const onDown = (e) => { if (!wrapRef.current?.contains(e.target)) setOpen(false); };
-        const onKey = (e) => { if (e.key === 'Escape') setOpen(false); };
         document.addEventListener('pointerdown', onDown);
-        document.addEventListener('keydown', onKey);
-        return () => {
-            document.removeEventListener('pointerdown', onDown);
-            document.removeEventListener('keydown', onKey);
-        };
+        return () => document.removeEventListener('pointerdown', onDown);
     }, [open]);
 
-    const close = () => setOpen(false);
+    const close = useCallback(() => setOpen(false), []);
+    const { triggerRef, listProps } = useMenuKeys(open, close);
     // Mirrors ScenePanel.jsx/NightSkyPanel.jsx's own toggleOpen: fires only
     // on the transition into open, so AppShell's first-visit coach mark can
     // end itself the moment someone finds this on their own — a visitor who
@@ -53,6 +50,7 @@ const HeaderMenu = ({ onShare, copied, onSkyClick, onTrackerClick, onOpen }) => 
     return (
         <div ref={wrapRef} style={{ position: 'relative', flexShrink: 0 }}>
             <button
+                ref={triggerRef}
                 onClick={toggleOpen}
                 data-coach="menu"
                 aria-haspopup="true"
@@ -67,6 +65,7 @@ const HeaderMenu = ({ onShare, copied, onSkyClick, onTrackerClick, onOpen }) => 
 
             {open && (
                 <div
+                    {...listProps}
                     role="menu"
                     aria-label={t('nav.menu')}
                     className="menu animate-fade-in"

@@ -1450,6 +1450,26 @@ float debrisH(float r) {
     return 0.35 + 0.03 * r;
 }
 
+// The raster through a cubic B-spline, in four taps. Its texels are wider than
+// the stream is, and read straight between them, a stream lying at an angle
+// to the grid came out in steps: stripes all the way across it.
+vec4 smoothDebris(vec2 uv) {
+    vec2 size = vec2(textureSize(uDebris, 0));
+    vec2 p = uv * size - 0.5;
+    vec2 f = fract(p);
+    p -= f;
+    vec2 f2 = f * f, f3 = f2 * f;
+    vec2 w0 = (1.0 - 3.0 * f + 3.0 * f2 - f3) / 6.0;
+    vec2 w1 = (4.0 - 6.0 * f2 + 3.0 * f3) / 6.0;
+    vec2 w3 = f3 / 6.0;
+    vec2 g0 = w0 + w1;
+    vec2 g1 = 1.0 - g0;
+    vec2 a = (p - 0.5 + w1 / g0) / size;
+    vec2 b = (p + 1.5 + w3 / g1) / size;
+    return g0.y * (g0.x * textureLod(uDebris, a, 0.0) + g1.x * textureLod(uDebris, vec2(b.x, a.y), 0.0))
+        + g1.y * (g0.x * textureLod(uDebris, vec2(a.x, b.y), 0.0) + g1.x * textureLod(uDebris, b, 0.0));
+}
+
 // The debris's light and how much it blocks, over one step x0 → x1. Its
 // vertical profile is a Gaussian integrated exactly along the step (a coarse
 // step through a thin layer otherwise bands); its surface density,
@@ -1483,9 +1503,10 @@ vec4 debris(vec3 x0, vec3 x1, vec3 dir) {
         float u = (log(r) - uLogR.x) / (uLogR.y - uLogR.x);
         if (u <= 0.0 || u >= 1.0) continue;
         // Most of the plane is empty: look before working anything out.
-        vec4 tex = textureLod(uDebris, vec2(u, atan(m.y, m.x) / 6.2831853 + 0.5), 0.0);
-        float sig = tex.r;
-        if (sig < 1e-9) continue;
+        vec2 at = vec2(u, atan(m.y, m.x) / 6.2831853 + 0.5);
+        if (textureLod(uDebris, at, 0.0).r < 1e-9) continue;
+        vec4 tex = smoothDebris(at);
+        float sig = max(tex.r, 1e-9);
         float H = debrisH(r);
         float lineInt = abs(step1.z) > 1e-3 * H
             ? ds / abs(step1.z) * H * 0.8862269 * abs(erfApprox((a.z + step1.z) / H) - erfApprox(a.z / H))

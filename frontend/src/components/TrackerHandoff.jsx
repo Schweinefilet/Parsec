@@ -88,7 +88,9 @@ const TrackerHandoff = () => {
             setFading(false);
 
             const sat = getTrackerSatId();
-            navigateRef.current(sat ? `/satellites?sat=${sat}` : '/satellites');
+            // Replacing, not adding: Earth was a step of the animation, not a
+            // page anyone visited, and "Go back" should skip over it.
+            navigateRef.current(sat ? `/satellites?sat=${sat}` : '/satellites', { replace: true });
 
             const dissolve = () => {
                 setFading(true);

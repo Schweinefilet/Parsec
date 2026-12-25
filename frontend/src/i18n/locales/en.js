@@ -42,7 +42,7 @@ export const en = {
         compare: 'Compare two bodies',
         compareTitle: 'Compare two bodies at true relative size',
         exotic: 'Exotic objects',
-        exoticTitle: 'Gargantua, a wormhole, merging black holes, a star torn apart and three nebulae and disks',
+        exoticTitle: 'Gargantua, a wormhole, merging black holes, a star torn apart and WR 104',
         search: 'Search objects',
         searchClose: 'Close search',
         searchShortcut: 'Search (⌘K)',
@@ -109,6 +109,12 @@ export const en = {
         hintTools: 'Gravity, drift and scale settings',
         hintDismiss: 'Dismiss hint',
         tagline: 'A live 3D map of our solar system — every planet where it really is, right now',
+    },
+
+    object: {
+        notFoundTitle: 'There is no such object',
+        notFoundBody: 'Nothing in the catalog is called “{id}”. It may be spelled another way: the search at the top knows every name.',
+        notFoundAction: 'See the solar system',
     },
 
     catalog: {
@@ -246,6 +252,7 @@ export const en = {
         following: 'Following {name}',
         freeLook: 'Free look',
         orbitCaption: 'Orbit shown for {name}, one revolution · Drag to rotate · Scroll to zoom',
+        orbitCaptionTouch: 'Orbit shown for {name}, one revolution · Drag to rotate · Pinch to zoom',
         latitude: 'Latitude',
         longitude: 'Longitude',
         nearestCountry: 'Nearest country',
@@ -302,6 +309,14 @@ export const en = {
     // The night-sky dome (/sky). This file groups keys by where they appear,
     // not by what they mean, so a phrase two pages both need is written twice.
     nightSky: {
+        pickCity: 'Or choose a city',
+        changeLocation: 'Change location',
+        camDenied: 'Camera access was denied',
+        camMissing: 'No camera found',
+        camBusy: 'The camera is in use by another app',
+        camFailed: 'Could not use the camera',
+        camUnsupported: 'This browser cannot use the camera',
+        motionDenied: 'Motion and orientation access was denied',
         title: 'Night Sky',
         askTitle: 'See your real night sky',
         askBody: 'Real stars and constellations, oriented to where you’re standing.'

@@ -7,6 +7,7 @@ import { cycleVizMode, VIZ_OFF, VIZ_GRID, VIZ_FIELD } from '../utils/vizMode';
 import { toggleTrails } from '../utils/trailMode';
 import { useReducedMotion } from '../hooks/useMediaQuery';
 import { useI18n } from '../i18n';
+import { useEscape } from '../hooks/useEscape';
 
 /**
  * The desktop home for the scene toggles — drift, layout, gravity — folded into
@@ -29,12 +30,7 @@ const ScenePanel = ({ autoRotate, onToggleDrift, onWakeDrift, onOpen, scaleStage
     // scrolled past the hero) so it isn't sitting open behind the fade next time.
     useEffect(() => { if (disabled) setOpen(false); }, [disabled]);
 
-    useEffect(() => {
-        if (!open) return;
-        const onKey = (e) => { if (e.key === 'Escape') setOpen(false); };
-        document.addEventListener('keydown', onKey);
-        return () => document.removeEventListener('keydown', onKey);
-    }, [open]);
+    useEscape(open, () => setOpen(false));
 
     // Cycled compressed → true distances → true distances and sizes, the same
     // shape the gravity row below already uses: the label carries the state,

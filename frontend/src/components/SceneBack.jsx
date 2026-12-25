@@ -15,6 +15,7 @@ const SceneBack = ({ onClick, className = '', style, ...rest }) => {
     return (
         <button
             type="button"
+            data-label-yield
             onClick={onClick}
             className={`page-back scene-back focus-ring ${className}`.trim()}
             style={style}

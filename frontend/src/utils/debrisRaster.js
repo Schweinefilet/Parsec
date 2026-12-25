@@ -50,6 +50,21 @@ const CUT = 4.84;
 const GAUSS_N = 2048;
 const GAUSS = Float64Array.from({ length: GAUSS_N + 1 }, (_, i) => Math.exp((-CUT * (i + 0.5)) / GAUSS_N));
 
+// How much of a capsule's line lies to one side of a point, blurred by the same
+// Gaussian: ½(1 + erf x) over ±EDGE, as a table for the same reason.
+const EDGE = 2.2;
+const EDGE_N = 1024;
+const HALF_ERF = new Float64Array(EDGE_N + 1);
+{
+    const h = (2 * EDGE) / EDGE_N;
+    const g = (i) => Math.exp(-((i * h - EDGE) ** 2));
+    for (let i = 1; i <= EDGE_N; i++) HALF_ERF[i] = HALF_ERF[i - 1] + 0.5 * h * (g(i - 1) + g(i));
+    const all = HALF_ERF[EDGE_N];
+    for (let i = 0; i <= EDGE_N; i++) HALF_ERF[i] /= all;
+}
+const halfErf = (x) => (x <= -EDGE ? 0 : x >= EDGE ? 1
+    : HALF_ERF[((x + EDGE) * (EDGE_N / (2 * EDGE)) + 0.5) | 0]);
+
 /** Where angle a falls in the rows, fractionally. */
 function row(R, a) {
     return ((a / (2 * Math.PI)) + 0.5) * R.height - 0.5;
@@ -57,17 +72,21 @@ function row(R, a) {
 
 /**
  * Add one soft capsule from (x0, y0) to (x1, y1), half-width w, carrying
- * `mass` at temperature T and velocity (vx, vy). Its profile across is a
- * Gaussian of width w; along, flat with Gaussian ends. Normalised so the
- * capsule's integral over the plane is `mass`.
+ * `mass` at temperature T and velocity (vx, vy). It is a line of even density
+ * blurred by a Gaussian of width w, so capsules laid end to end add up to one
+ * unbroken line: each fades out over a joint exactly as the next fades in.
+ * (With a rounded cap on each end instead, every joint counted twice, and the
+ * stream was striped across at every particle.) Its integral over the plane is
+ * `mass`.
  */
 export function addCapsule(R, x0, y0, x1, y1, w, mass, T, vx, vy) {
     const dx = x1 - x0, dy = y1 - y0;
     const len2 = dx * dx + dy * dy;
     const len = Math.sqrt(len2);
-    // Across, a Gaussian integrates to w√π; the two rounded ends make up a
-    // whole Gaussian blob, πw².
-    const norm = mass / (len * w * Math.sqrt(Math.PI) + Math.PI * w * w);
+    // Across, a Gaussian integrates to w√π; along, the blurred line to its
+    // length. One too short to have a length is a round blob, πw².
+    const dot = len < 0.05 * w;
+    const norm = dot ? mass / (Math.PI * w * w) : mass / (len * w * Math.sqrt(Math.PI));
     // The closest the segment comes to the hole.
     let s = len2 > 0 ? -(x0 * dx + y0 * dy) / len2 : 0;
     s = Math.min(Math.max(s, 0), 1);
@@ -99,6 +118,8 @@ export function addCapsule(R, x0, y0, x1, y1, w, mass, T, vx, vy) {
     // are short polynomials in r.
     const inv = (GAUSS_N / CUT) / (w * w);
     const perLen = len2 > 0 ? 1 / len2 : 0;
+    const alongW = dot ? 0 : 1 / (len * w);
+    const lenW = len / w;
     const start2 = x0 * x0 + y0 * y0;
     const startAlong = x0 * dx + y0 * dy;
     const d = R.data, rs = R.r;
@@ -111,11 +132,16 @@ export function addCapsule(R, x0, y0, x1, y1, w, mass, T, vx, vy) {
         for (let i = iLo; i <= iHi; i++, k += 4) {
             const ri = rs[i];
             const p = ri * along - startAlong;
-            let t = p * perLen;
-            t = t < 0 ? 0 : t > 1 ? 1 : t;
-            const q = (ri * (ri - toStart) + start2 + t * (t * len2 - 2 * p)) * inv;
+            // Squared distance to the line it lies on (to its start, for a dot).
+            const t = dot ? 0 : p * perLen;
+            const q = (ri * (ri - toStart) + start2 - t * p) * inv;
             if (q >= GAUSS_N) continue;
-            const sig = norm * GAUSS[q > 0 ? q | 0 : 0];
+            let sig = norm * GAUSS[q > 0 ? q | 0 : 0];
+            if (!dot) {
+                const e = p * alongW;
+                sig *= halfErf(e) - halfErf(e - lenW);
+                if (sig <= 0) continue;
+            }
             d[k] += sig;
             d[k + 1] += sig * T;
             d[k + 2] += sig * vx;

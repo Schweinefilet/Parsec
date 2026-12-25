@@ -1,6 +1,7 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { Languages, Check } from 'lucide-react';
 import { useI18n } from '../i18n';
+import { useMenuKeys } from '../hooks/useMenuKeys';
 import { useDockSuspend } from './dockContext';
 
 /**
@@ -27,6 +28,7 @@ import { useDockSuspend } from './dockContext';
 const LanguagePicker = ({ variant = 'icon' }) => {
     const { locale, locales, setLocale, t } = useI18n();
     const [open, setOpen] = useState(false);
+    const close = useCallback(() => setOpen(false), []);
     const wrapRef = useRef(null);
     const setDockSuspended = useDockSuspend();
 
@@ -44,14 +46,10 @@ const LanguagePicker = ({ variant = 'icon' }) => {
     useEffect(() => {
         if (!open) return;
         const onDown = (e) => { if (!wrapRef.current?.contains(e.target)) setOpen(false); };
-        const onKey = (e) => { if (e.key === 'Escape') setOpen(false); };
         document.addEventListener('pointerdown', onDown);
-        document.addEventListener('keydown', onKey);
-        return () => {
-            document.removeEventListener('pointerdown', onDown);
-            document.removeEventListener('keydown', onKey);
-        };
+        return () => document.removeEventListener('pointerdown', onDown);
     }, [open]);
+    const { triggerRef, listProps } = useMenuKeys(open, close);
 
     if (locales.length < 2) return null;
 
@@ -59,10 +57,12 @@ const LanguagePicker = ({ variant = 'icon' }) => {
         <div ref={wrapRef} style={{ position: 'relative', flexShrink: 0 }}>
             {variant === 'row' ? (
                 <button
+                    ref={triggerRef}
                     onClick={() => setOpen(v => !v)}
                     aria-haspopup="listbox"
                     aria-expanded={open}
                     aria-label={t('language.choose')}
+                    role="menuitem"
                     className="menu-item focus-ring"
                 >
                     <Languages aria-hidden="true" />
@@ -70,6 +70,7 @@ const LanguagePicker = ({ variant = 'icon' }) => {
                 </button>
             ) : (
                 <button
+                    ref={triggerRef}
                     onClick={() => setOpen(v => !v)}
                     aria-haspopup="listbox"
                     aria-expanded={open}
@@ -84,6 +85,7 @@ const LanguagePicker = ({ variant = 'icon' }) => {
 
             {open && (
                 <div
+                    {...listProps}
                     role="listbox"
                     aria-label={t('language.label')}
                     className="menu animate-fade-in"
@@ -104,7 +106,7 @@ const LanguagePicker = ({ variant = 'icon' }) => {
                                 aria-selected={active}
                                 lang={l.code}
                                 dir={l.dir}
-                                onClick={() => { setLocale(l.code); setOpen(false); }}
+                                onClick={() => { setLocale(l.code); setOpen(false); triggerRef.current?.focus(); }}
                                 className="menu-item focus-ring"
                                 style={{ justifyContent: 'space-between' }}
                             >

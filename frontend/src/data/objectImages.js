@@ -30,7 +30,7 @@ const PATHS = {
     // science plots rather than a view of the rock — the designed fallback art
     // reads better on a card than either did.
     'ariel': 'PIA00037/PIA00037~small.jpg',
-    'callisto': 'PIA13896/PIA13896~small.jpg',
+    'callisto': 'PIA03456/PIA03456~small.jpg',
     'ceres': 'PIA19619/PIA19619~small.jpg',
     'chandra': '9501245/9501245~medium.jpg',
     'crab-nebula': 'PIA17563/PIA17563~medium.jpg',
@@ -45,7 +45,7 @@ const PATHS = {
     'enceladus': 'PIA23175/PIA23175~medium.jpg',
     'eris': 'PIA17307/PIA17307~medium.jpg',
     'europa': 'PIA19048/PIA19048~medium.jpg',
-    'ganymede': 'PIA26075/PIA26075~medium.jpg',
+    'ganymede': 'PIA00716/PIA00716~small.jpg',
     'halley': 'PIA17485/PIA17485~small.jpg',
     'helix-nebula': 'PIA15658/PIA15658~medium.jpg',
     'hubble': 's125e012036/s125e012036~medium.jpg',
@@ -74,7 +74,7 @@ const PATHS = {
     'new-horizons': 'PIA10075/PIA10075~medium.jpg',
     'oberon': 'PIA00034/PIA00034~thumb.jpg',
     'orion-nebula': 'PIA04227/PIA04227~small.jpg',
-    'phobos': 'PIA06335/PIA06335~thumb.jpg',
+    'phobos': 'PIA10368/PIA10368~small.jpg',
     'pillars-of-creation': 'GSFC_20171208_Archive_e000842/GSFC_20171208_Archive_e000842~medium.jpg',
     'pluto': 'PIA20658/PIA20658~small.jpg',
     'rhea': 'PIA14574/PIA14574~small.jpg',
@@ -111,3 +111,9 @@ export function objectImage(id) {
 export function hasImage(id) {
     return Object.prototype.hasOwnProperty.call(PATHS, id);
 }
+
+/**
+ * The still behind the live feed's play button: Earth and a pair of the
+ * station's solar arrays, from one of its own windows (iss065e049854).
+ */
+export const LIVE_FEED_STILL = CDN + 'iss065e049854/iss065e049854~medium.jpg';

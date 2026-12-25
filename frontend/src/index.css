@@ -146,9 +146,11 @@
   --negative:        #ff8a80;
   --negative-rgb:    255, 90, 80;
   --text-primary:    #ffffff;
-  --text-secondary:  rgba(255, 255, 255, 0.70);
-  --text-tertiary:   rgba(255, 255, 255, 0.40);
-  --text-quaternary: rgba(255, 255, 255, 0.26);
+  --text-secondary:  rgba(255, 255, 255, 0.76);
+  /* Both clear 4.5:1 on the page's black and on a glass panel over it. They
+     were 0.40 and 0.26 (3.7:1 and 2:1), which is captions nobody could read. */
+  --text-tertiary:   rgba(255, 255, 255, 0.60);
+  --text-quaternary: rgba(255, 255, 255, 0.54);
 
   /* ── Legacy aliases ─────────────────────────────────────────────────────
      .glass and a long tail of inline styles still name these. Repointed at
@@ -477,7 +479,7 @@ body::after {
   font-weight: 700;
   letter-spacing: var(--tr-label);
   text-transform: uppercase;
-  color: rgba(255, 255, 255, 0.40);
+  color: var(--text-tertiary);
   font-variant-numeric: tabular-nums;
 }
 
@@ -703,11 +705,14 @@ button:focus-visible {
   padding-inline: var(--scene-inset);
   text-shadow: 0 2px 6px rgba(0, 0, 0, 0.95);
 }
-.fa-col { min-width: 0; }
+/* Only as wide as its words, so a moon's label can pass beside them. */
+.fa-col { min-width: 0; width: fit-content; max-width: 100%; }
 /* Read outward-in: the leading column's text starts on the spine, the
    trailing column's ends on it. Logical, so Arabic swaps them wholesale. */
-.fa-start { text-align: start; }
-.fa-end   { text-align: end; }
+.fa-start { text-align: start; justify-self: start; }
+.fa-end   { text-align: end; justify-self: end; }
+/* Over .num-run's nowrap: three space agencies in one line ran across the photo. */
+.fa-figure.num-run { white-space: normal; text-wrap: balance; }
 .fa-figure {
   margin: 0;
   font-size: clamp(0.85rem, 2vw, 1.1rem);
@@ -717,11 +722,40 @@ button:focus-visible {
   font-variant-numeric: tabular-nums;
 }
 
+/* The description card's own margins. Between a phone and a small laptop the
+   card is as wide as the window, and the way out needs the row above it. */
+.focus-description { padding: 72px var(--s-4) var(--s-6); }
+@media (max-width: 960px) { .focus-description { padding-top: 104px; } }
+
+/* A row of chips that runs off the end of a phone: it fades there, so the cut
+   chip reads as more to come. The padding lets the last one scroll clear. */
+.chip-scroller { overflow-x: auto; padding-bottom: 2px; scrollbar-width: none; }
+.chip-scroller::-webkit-scrollbar { display: none; }
+@media (max-width: 767px) {
+  .chip-scroller {
+    padding-inline-end: 40px;
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 44px), transparent);
+    mask-image: linear-gradient(to right, #000 calc(100% - 44px), transparent);
+  }
+  [dir="rtl"] .chip-scroller {
+    -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 44px), transparent);
+    mask-image: linear-gradient(to left, #000 calc(100% - 44px), transparent);
+  }
+}
+
+.dialog-select {
+  display: block;
+  width: 100%;
+  max-width: 260px;
+  margin: var(--s-4) auto 0;
+  cursor: pointer;
+}
+.dialog-select option { background: #0b0d12; color: #fff; }
+
 /* ── Scene labels ───────────────────────────────────────────────────────────
    The names that float beside bodies, stars and constellations in both 3D
    scenes — moved every frame by a transform from the render loop, so only the
-   type lives here. `data-size="minor"` for moons and small bodies (8px: there
-   are dozens of them in a small patch of sky). `"sky"` is the night sky's
+   type lives here. `data-size="minor"` for moons and small bodies. `"sky"` is the night sky's
    larger set — its labels sit over a near-empty dome rather than a crowded
    orrery, and have always read at about this size (an inline `fontSize: 10`
    assigned straight to el.style, without a unit, was silently dropped, so
@@ -736,7 +770,7 @@ button:focus-visible {
   white-space: nowrap;
   text-shadow: 0 1px 4px rgba(0, 0, 0, 0.9);
 }
-.scene-label[data-size="minor"] { font-size: 8px; }
+.scene-label[data-size="minor"] { font-size: var(--fs-label); }
 .scene-label[data-size="sky"]   { font-size: var(--fs-base); }
 .scene-label[data-faint]        { color: rgba(255, 255, 255, 0.8); }
 
@@ -745,10 +779,12 @@ button:focus-visible {
    media query below for why this stays bottom-right on a phone. */
 .scene-note {
   position: absolute;
-  bottom: 14px;
+  /* On a phone, beside "Explore the catalog", above the clock it used to be
+     hidden behind. */
+  bottom: 66px;
   inset-inline-end: 16px;
   z-index: 2;
-  max-width: 220px;
+  max-width: 138px;
   pointer-events: none;
   text-align: end;
   color: var(--text-quaternary);
@@ -775,9 +811,13 @@ button:focus-visible {
        above it, that the two never compete for the same line. */
     top: 66px;
     bottom: auto;
+    max-width: 220px;
     inset-inline-end: var(--scene-inset);
   }
 }
+
+/* Held sideways the hint under the heading reaches further than a wide note leaves it. */
+@media (min-width: 768px) and (max-height: 500px) { .scene-note { max-width: 170px; } }
 
 /* ── Scene drawer edge tab ──────────────────────────────────────────────────
    Bare chevrons, no rail — by request. 5.7.0 put these on a boxed plate flush
@@ -1211,15 +1251,18 @@ button:focus-visible {
    match the version text beside it. */
 .gh-link {
   display: flex;
-  padding: 2px;
-  margin: -2px;
-  color: rgba(255, 255, 255, 0.36);
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  margin-inline-start: -2px;
+  color: var(--text-tertiary);
   text-shadow: 0 1px 6px rgba(0, 0, 0, 0.9);
   transition: color var(--t-fast) var(--ease-out);
 }
 @media (hover: hover) {
   .gh-link:hover {
-    color: rgba(255, 255, 255, 0.7);
+    color: var(--text-primary);
   }
 }
 
@@ -1430,7 +1473,7 @@ button:focus-visible {
   justify-content: center;
   padding: var(--s-5);
 }
-.scene-dialog[data-scrim] { background: rgba(0, 0, 0, 0.55); }
+.scene-dialog[data-scrim] { background: rgba(0, 0, 0, 0.72); }
 .dialog-card {
   width: 100%;
   max-width: 420px;
@@ -1699,6 +1742,17 @@ button:focus-visible {
   color: var(--text-tertiary);
   text-shadow: 0 1px 4px rgba(0, 0, 0, 0.8);
   pointer-events: none;
+}
+/* The night sky has the clock along the bottom of a phone; this sat under it. */
+@media (max-width: 767px) {
+  .scene-credit[data-above-clock] { bottom: 66px; }
+}
+
+/* A phone held sideways: the card has 390px to share with the header. */
+@media (max-height: 500px) {
+  .scene-dialog { align-items: flex-start; padding-top: 60px; }
+  .dialog-card { padding: var(--s-4) var(--s-6); max-height: calc(100dvh - 72px); overflow-y: auto; }
+  .dialog-card .dialog-icon { display: none; }
 }
 
 /* ── Panel ──────────────────────────────────────────────────────────────────

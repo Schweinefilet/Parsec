@@ -152,8 +152,10 @@ const SpaceDataStrip = () => {
                             label={t(cell.label)}
                             value={cell.valueKey
                                 ? t(cell.valueKey)
-                                : t.digits(cell.value) + (cell.suffixKey ? t(cell.suffixKey) : '')}
-                            unit={cell.unit ? t(cell.unit) : undefined}
+                                : cell.value != null
+                                    ? t.digits(cell.value) + (cell.suffixKey ? t(cell.suffixKey) : '')
+                                    : null}
+                            unit={cell.unit && !cell.valueKey ? t(cell.unit) : undefined}
                             // Every copy past the first is decoration for the loop
                             aria-hidden={copy === 0 ? undefined : true}
                         />

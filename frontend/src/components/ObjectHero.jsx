@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { objectImage } from '../data/objectImages';
-import { FallbackArt } from './ObjectCard';
+import FallbackArt from './FallbackArt';
 import { useI18n } from '../i18n';
 
 /**
@@ -11,7 +11,7 @@ import { useI18n } from '../i18n';
  * This puts the curated photograph where the planet would have been — or the
  * generated cover art, for the dozen objects NASA has no usable image of.
  */
-const ObjectHero = ({ object: source, compact = false }) => {
+const ObjectHero = ({ object: source, compact = false, short = false }) => {
     const { t, object: localize } = useI18n();
     const object = localize(source);
     const src = objectImage(object.id);
@@ -24,9 +24,10 @@ const ObjectHero = ({ object: source, compact = false }) => {
             className="animate-fade-in"
             style={{
                 position: 'relative',
-                width: compact ? 'min(78vw, 420px)' : 'min(46vw, 620px)',
+                // 34vw, not more: the name and figures either side have 30% each
+                width: compact ? 'min(78vw, 420px)' : 'min(34vw, 620px)',
                 aspectRatio: '4 / 3',
-                maxHeight: compact ? '26vh' : '52vh',
+                maxHeight: short ? '19vh' : compact ? '26vh' : 'min(52vh, 100%)',
                 borderRadius: 'var(--radius-card)',
                 overflow: 'hidden',
                 border: '1px solid var(--hairline-hi)',
@@ -53,7 +54,7 @@ const ObjectHero = ({ object: source, compact = false }) => {
                         style={{
                             position: 'absolute', insetInlineEnd: 10, bottom: 8,
                             fontSize: 'var(--fs-micro)', letterSpacing: 'var(--tr-wide)', textTransform: 'uppercase',
-                            color: 'rgba(255,255,255,0.45)',
+                            color: 'rgba(255,255,255,0.8)',
                             textShadow: '0 1px 4px rgba(0,0,0,0.9)',
                             pointerEvents: 'none',
                         }}

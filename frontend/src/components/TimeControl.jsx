@@ -82,8 +82,28 @@ const btn = (active) => ({
 // need ~125px in Vietnamese and Arabic, whose dates run longer). The scrubber
 // takes whatever is left in place of a fixed 100px. The clock is 24-hour on a
 // phone: an "AM" is 19px the line can't spare, and it is the astronomer's clock.
+// The column is 100px, or as wide as the language's longest date if that is more
+// ("24 thg 12, 2026" is 111), so it still never moves as the months go by.
 const COLUMN_MOBILE = 100;
 const CLOCK_MOBILE = { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' };
+
+/**
+ * Every month's widest date, laid on top of each other with no height and no
+ * ink, so the column around them is as wide as the longest of the twelve.
+ */
+const DateSizer = ({ year, format }) => (
+    <div aria-hidden="true" style={{ display: 'grid', height: 0, overflow: 'hidden', visibility: 'hidden' }}>
+        {Array.from({ length: 12 }, (_, m) => (
+            <span key={m} style={{
+                gridArea: '1 / 1', paddingInlineEnd: 6,
+                fontSize: 'var(--fs-xs)', fontWeight: 700,
+                fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap',
+            }}>
+                {format(new Date(year, m, 28))}
+            </span>
+        ))}
+    </div>
+);
 
 /**
  * Scrub the solar system through time.
@@ -281,6 +301,7 @@ const TimeControl = ({ hidden, focused, moonSpeedDaysPerSec }) => {
         <div
             className="transition-opacity duration-500"
             data-coach="time"
+            data-label-yield
             style={{
                 position: 'absolute',
                 // On desktop this lands on --scene-inset, the window-edge gutter
@@ -399,10 +420,16 @@ const TimeControl = ({ hidden, focused, moonSpeedDaysPerSec }) => {
                             (month names, digit widths — Arabic-Indic numerals
                             especially), and any of that reflowing here resizes
                             the whole pill. The lines below clip instead. */}
-                        <div style={{ width: isMobile ? COLUMN_MOBILE : 150, flexShrink: 0, lineHeight: 1.15 }}>
+                        <div style={{
+                            width: isMobile ? 'max-content' : 150, minWidth: isMobile ? COLUMN_MOBILE : undefined,
+                            flexShrink: 0, lineHeight: 1.15,
+                        }}>
+                            {isMobile && <DateSizer year={date.getFullYear()} format={fmtDate} />}
                             <div style={{
                                 display: 'flex', alignItems: 'baseline', gap: 5,
                                 justifyContent: 'space-between', overflow: 'hidden',
+                                // The sizer above sets the width, not this
+                                ...(isMobile && { width: 0, minWidth: '100%' }),
                             }}>
                                 <div style={{ position: 'relative' }}>
                                     <button
@@ -451,7 +478,7 @@ const TimeControl = ({ hidden, focused, moonSpeedDaysPerSec }) => {
                                     is at. */}
                                 {!isMobile && (
                                     <span className="num-run" style={{
-                                        fontSize: 'var(--fs-label)', fontWeight: 600, color: 'rgba(255,255,255,0.5)',
+                                        fontSize: 'var(--fs-label)', fontWeight: 600, color: 'var(--text-tertiary)',
                                         fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap',
                                     }}>
                                         <SlidingNumber value={fmtTime(date)} />
@@ -472,10 +499,10 @@ const TimeControl = ({ hidden, focused, moonSpeedDaysPerSec }) => {
                                 // One line's height exactly, and both items set to it
                                 // below: any taller and the top of the wrapped clock
                                 // shows through under the status.
-                                height: 11, overflow: 'hidden',
-                                fontSize: 'var(--fs-micro)', color: 'rgba(255,255,255,0.45)', whiteSpace: 'nowrap',
+                                height: 11, overflow: 'hidden', width: 0, minWidth: '100%',
+                                fontSize: 'var(--fs-micro)', color: 'var(--text-tertiary)', whiteSpace: 'nowrap',
                             } : {
-                                fontSize: 'var(--fs-micro)', color: 'rgba(255,255,255,0.45)', whiteSpace: 'nowrap',
+                                fontSize: 'var(--fs-micro)', color: 'var(--text-tertiary)', whiteSpace: 'nowrap',
                                 overflow: 'hidden', textOverflow: 'ellipsis',
                             }}>
                                 <span style={isMobile ? { maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', lineHeight: '11px' } : undefined}>
@@ -488,7 +515,7 @@ const TimeControl = ({ hidden, focused, moonSpeedDaysPerSec }) => {
                                 {isMobile && (
                                     <span className="num-run" style={{
                                         flex: 'none', fontSize: 'var(--fs-label)', fontWeight: 600, lineHeight: '11px',
-                                        color: 'rgba(255,255,255,0.5)', fontVariantNumeric: 'tabular-nums',
+                                        color: 'var(--text-tertiary)', fontVariantNumeric: 'tabular-nums',
                                     }}>
                                         <SlidingNumber value={fmtTime(date, CLOCK_MOBILE)} />
                                     </span>

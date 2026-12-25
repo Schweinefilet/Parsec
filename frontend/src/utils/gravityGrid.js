@@ -27,12 +27,17 @@ const VERT = /* glsl */`
     uniform float uRadii[${MAX_GRAVITY_BODIES}];    // Gaussian sigma
     uniform int   uCount;
     uniform float uHalfExtent;
+    uniform float uGather;                          // 0 even mesh, 1 gathered at the Sun
 
     varying vec2  vPlane;      // undisplaced plane coords, scene units
     varying float vDepth;      // how far this vertex sank
 
     void main() {
-        vec2 p = position.xz * (2.0 * uHalfExtent);
+        // At true distances the sheet is nine times wider, and an even mesh left
+        // the inner planets' wells three or four vertices each: jagged. So the
+        // rows are gathered toward the middle, where those wells are.
+        vec2 u = position.xz * 2.0;
+        vec2 p = u * mix(vec2(1.0), abs(u), uGather) * uHalfExtent;
         float h = 0.0;
         for (int i = 0; i < ${MAX_GRAVITY_BODIES}; i++) {
             if (i >= uCount) break;
@@ -116,6 +121,7 @@ export function makeGravityGrid({
         uRadii: { value: new Float32Array(MAX_GRAVITY_BODIES).fill(1) },
         uCount: { value: 0 },
         uHalfExtent: { value: halfExtent },
+        uGather: { value: 0 },
         uCells: { value: cells },
         uColor: { value: new THREE.Color(color[0], color[1], color[2]) },
         uOpacity: { value: 0 },
@@ -157,6 +163,7 @@ export function makeGravityGrid({
          */
         update(bodies, scaleT) {
             uniforms.uHalfExtent.value = halfExtent + (halfExtentTrue - halfExtent) * scaleT;
+            uniforms.uGather.value = scaleT;
             // `cells` is the count at the compressed width. Hold a cell's
             // *world* size roughly constant as the sheet eases out (so a window
             // doesn't collapse to a few enormous squares), but thin the grid by

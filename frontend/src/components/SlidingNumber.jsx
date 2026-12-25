@@ -85,6 +85,9 @@ const GLYPH = { position: 'absolute', left: 0, right: 0, top: 0, textAlign: 'cen
  * the surrounding Arabic still orders the date the way an Arabic reader expects.
  */
 const RUN = { direction: 'ltr', unicodeBidi: 'isolate' };
+// One number's columns are inline-blocks, and a line may break between those:
+// never inside a number, even where the text around it is allowed to wrap.
+const NUMBER = { ...RUN, whiteSpace: 'nowrap' };
 
 /**
  * An exponent is a number too, and its columns are the same neutral
@@ -399,7 +402,7 @@ const SlidingNumber = ({ value, className, style }) => {
                     return <SpringWord key={`m${i}`} index={tok.month} words={months.months} />;
                 }
                 return (
-                    <span key={`n${i}`} style={RUN}>
+                    <span key={`n${i}`} style={NUMBER}>
                         {tok.parts.map((part, j) => (
                             part.text !== undefined
                                 ? <span key={j}>{part.text}</span>
@@ -453,7 +456,7 @@ export const CountUpNumber = ({ value, className, style, delay = 0 }) => {
                 // together and lands as one figure.
                 const shape = tok.parts.map(p => (p.digits ? p.digits.length : p.text)).join('|');
                 return (
-                    <span key={`n${i}-${shape}`} style={RUN}>
+                    <span key={`n${i}-${shape}`} style={NUMBER}>
                         {tok.parts.map((part, j) => {
                             if (part.text !== undefined) return <span key={j}>{part.text}</span>;
                             const n = part.digits.length;

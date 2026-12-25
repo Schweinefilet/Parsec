@@ -26,6 +26,7 @@ vi.mock('../components/SpacecraftViewer', () => ({ default: () => null }));
 vi.mock('../hooks/useMediaQuery', () => ({
     useIsMobile: () => false,
     useIsShortViewport: () => false,
+    useIsTouch: () => false,
     useReducedMotion: () => true,
     useHasRoomForTimeline: () => true,
 }));

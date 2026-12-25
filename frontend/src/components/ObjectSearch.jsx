@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { OBJECTS } from '../data/objectCatalog';
 import { CONSTELLATION_NAMES } from '../data/constellationNames';
 import { useI18n } from '../i18n';
+import { useEscape } from '../hooks/useEscape';
 
 // Shown before the user types anything — a way in for people who don't yet
 // know what to look for. (The previous build computed this list but never
@@ -123,8 +124,10 @@ const ObjectSearch = ({ onClose, autoFocus }) => {
         onClose?.();
     };
 
+    // Mounted only while the search is open, so this is a layer like any other
+    useEscape(!!onClose || open, () => { setOpen(false); onClose?.('escape'); });
+
     const onKeyDown = (e) => {
-        if (e.key === 'Escape') { setOpen(false); onClose?.(); return; }
         if (!results.length) return;
         if (e.key === 'ArrowDown') {
             e.preventDefault();

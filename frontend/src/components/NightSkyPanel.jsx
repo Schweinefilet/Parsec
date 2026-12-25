@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { Waves, Sparkles, Compass } from 'lucide-react';
+import { Waves, Sparkles, Compass, MapPin } from 'lucide-react';
 import EdgeTab from './EdgeTab';
 import {
     getNightSkySettings, setLinesVisible, setTwinkleEnabled, setStarDensity,
@@ -9,6 +9,7 @@ import { setLookDirection, DEFAULT_AZIMUTH, DEFAULT_ALTITUDE } from '../utils/sk
 import { resetCalibrationOffset } from '../utils/deviceOrientation';
 import { useReducedMotion } from '../hooks/useMediaQuery';
 import { useI18n } from '../i18n';
+import { useEscape } from '../hooks/useEscape';
 
 /**
  * The left-edge toggle drawer for /sky — the same collapsed-by-default,
@@ -19,7 +20,7 @@ import { useI18n } from '../i18n';
  * plus a Look North button, since there's no other way back to a known
  * orientation once you've dragged somewhere unfamiliar.
  */
-const NightSkyPanel = ({ onOpen, arMode = false }) => {
+const NightSkyPanel = ({ onOpen, onChangeLocation, arMode = false }) => {
     const { t, rtl } = useI18n();
     const reduced = useReducedMotion();
     const [open, setOpen] = useState(false);
@@ -28,12 +29,7 @@ const NightSkyPanel = ({ onOpen, arMode = false }) => {
 
     useEffect(() => subscribeNightSkySettings(() => setSettings({ ...getNightSkySettings() })), []);
 
-    useEffect(() => {
-        if (!open) return;
-        const onKey = (e) => { if (e.key === 'Escape') setOpen(false); };
-        document.addEventListener('keydown', onKey);
-        return () => document.removeEventListener('keydown', onKey);
-    }, [open]);
+    useEscape(open, () => setOpen(false));
 
     const slide = reduced ? 'none' : 'transform 320ms var(--ease-glide), inset-inline-start 320ms var(--ease-glide)';
     // .edge-tab carries an opacity hover of its own, and an inline transition
@@ -102,6 +98,15 @@ const NightSkyPanel = ({ onOpen, arMode = false }) => {
                         <Compass aria-hidden="true" />
                         {t(arMode ? 'nightSky.arRecalibrate' : 'nightSky.lookNorth')}
                     </button>
+
+                    {/* Now that a place can be picked by hand, it can be the
+                        wrong one: this goes back to the question. */}
+                    {!arMode && onChangeLocation && (
+                        <button onClick={onChangeLocation} className="opt-row focus-ring">
+                            <MapPin aria-hidden="true" />
+                            {t('nightSky.changeLocation')}
+                        </button>
+                    )}
 
                     <hr className="drawer-rule" />
 

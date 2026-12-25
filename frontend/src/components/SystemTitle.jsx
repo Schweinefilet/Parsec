@@ -1,8 +1,9 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ChevronDown } from 'lucide-react';
 import { SYSTEMS, systemById } from '../data/systems';
 import { useI18n } from '../i18n';
+import { useMenuKeys } from '../hooks/useMenuKeys';
 
 /**
  * The name of the system you are looking at, over the top of the scene.
@@ -31,12 +32,13 @@ import { useI18n } from '../i18n';
  * the instruction.
  *
  * The same component on a phone and on a desktop (`compact` only changes the
- * sizes), so the first thing anyone sees reads the same on both.
+ * sizes, and `short` pulls it up under the header of a phone held sideways), so the first thing anyone sees reads the same on both.
  */
-const SystemTitle = ({ currentId, hidden = false, compact = false, hint = null, tagline = null }) => {
+const SystemTitle = ({ currentId, hidden = false, compact = false, short = false, hint = null, tagline = null }) => {
     const { t } = useI18n();
     const navigate = useNavigate();
     const [open, setOpen] = useState(false);
+    const close = useCallback(() => setOpen(false), []);
     const wrapRef = useRef(null);
 
     const current = systemById(currentId);
@@ -49,14 +51,10 @@ const SystemTitle = ({ currentId, hidden = false, compact = false, hint = null, 
         const onDown = (e) => {
             if (!wrapRef.current?.contains(e.target)) setOpen(false);
         };
-        const onKey = (e) => { if (e.key === 'Escape') setOpen(false); };
         document.addEventListener('pointerdown', onDown);
-        document.addEventListener('keydown', onKey);
-        return () => {
-            document.removeEventListener('pointerdown', onDown);
-            document.removeEventListener('keydown', onKey);
-        };
+        return () => document.removeEventListener('pointerdown', onDown);
     }, [open]);
+    const { triggerRef, listProps } = useMenuKeys(open, close);
 
     // Nothing to choose between, so nothing should suggest there is.
     useEffect(() => { if (!hasChoice && open) setOpen(false); }, [hasChoice, open]);
@@ -85,7 +83,7 @@ const SystemTitle = ({ currentId, hidden = false, compact = false, hint = null, 
             ref={wrapRef}
             className="absolute inset-x-0 flex flex-col items-center transition-opacity duration-700"
             style={{
-                top: compact ? 74 : 88,
+                top: short ? 48 : compact ? 74 : 88,
                 zIndex: 6,
                 padding: '0 16px',
                 // None on the band, auto on the control. This row spans the
@@ -95,12 +93,14 @@ const SystemTitle = ({ currentId, hidden = false, compact = false, hint = null, 
             }}
         >
             <div
+                data-label-yield
                 className="flex flex-col items-center transition-opacity duration-700"
                 style={{ opacity: hidden ? 0 : 1 }}
                 inert={hidden || undefined}
             >
             {hasChoice ? (
                 <button
+                    ref={triggerRef}
                     onClick={() => setOpen(v => !v)}
                     aria-haspopup="listbox"
                     aria-expanded={open}
@@ -166,6 +166,7 @@ const SystemTitle = ({ currentId, hidden = false, compact = false, hint = null, 
 
             {hasChoice && open && (
                 <div
+                    {...listProps}
                     role="listbox"
                     aria-label={t('system.listLabel')}
                     className="menu"

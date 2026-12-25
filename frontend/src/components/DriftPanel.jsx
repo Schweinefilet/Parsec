@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import { SlidersHorizontal } from 'lucide-react';
 import DriftSliders from './DriftSliders';
 import { useI18n } from '../i18n';
+import { useEscape } from '../hooks/useEscape';
 
 /**
  * The camera-drift sliders as a popover — the phone layout's home for them,
@@ -19,14 +20,10 @@ const DriftPanel = ({ driftOn, onWake, disabled }) => {
     useEffect(() => {
         if (!open) return;
         const onDown = (e) => { if (!wrapRef.current?.contains(e.target)) setOpen(false); };
-        const onKey = (e) => { if (e.key === 'Escape') setOpen(false); };
         document.addEventListener('pointerdown', onDown);
-        document.addEventListener('keydown', onKey);
-        return () => {
-            document.removeEventListener('pointerdown', onDown);
-            document.removeEventListener('keydown', onKey);
-        };
+        return () => document.removeEventListener('pointerdown', onDown);
     }, [open]);
+    useEscape(open, () => setOpen(false));
 
     // Close if the whole control gets disabled (scrolled away / a body focused).
     useEffect(() => { if (disabled) setOpen(false); }, [disabled]);

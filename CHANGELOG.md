@@ -16,6 +16,60 @@ Every release is a commit titled with its version. The version in
 
 ---
 
+## 6.0.3
+
+**A sweep of the whole site for what was broken, hidden or hard to read.**
+Every page was opened at five window sizes and in three languages; this is
+what that turned up.
+
+*Spacecraft and small moons.* Flying to the ISS, Tiangong, Hubble or Chandra
+at true size showed an empty frame. Four separate things were in the way: the
+near plane sat behind the craft, a floor on drawn radius swallowed them, the
+follow camera ignored steps smaller than a ten-thousandth of a unit (which at
+that size is hundreds of craft lengths), and it dropped the first one. The
+near plane now comes from the gap to the body (`utils/focusDepth.js`). The Sun
+had black blocks through its glow from the same cameras: everything far away
+lands on one depth value there, so the sky sphere no longer writes depth and
+draws first, and the far plane is inset. Moons were black because their shadow
+test used the compressed radius of the planet; they, and the craft, also get a
+little fill light from beside the camera.
+
+*Finding your way.* Escape closes one layer at a time (`useEscape`). Go back
+returns to the tab and the scroll position you left. `/object/moon` opens the
+Moon, and an unknown object says so. Controls behind a focused object leave
+the tab order, the version panel holds focus, and the sort, language and
+header menus work from the keyboard.
+
+*Reading it.* Scene labels are laid out against each other, the Sun and any
+text on the page (`utils/labelLayout.js`), and the body you are looking at is
+no longer labelled on its own face. The two faint text tokens now measure over
+4.5:1. The photograph on an object page sits below the description, whatever
+its length. On a phone, the scale note and the star credit come out from
+behind the clock, the date column fits every language, and Go back clears the
+photo.
+
+*Honest figures.* The strip's solar wind was a constant. It is NOAA's reading
+now, nothing is shown before it is measured, and a source that stops answering
+says "Unavailable". Pallas no longer gives its diameter twice.
+
+*The night sky.* Star size follows magnitude, the brightest have a halo, and
+there is air above the horizon. If you would rather not share your location you
+can pick a city. Location and camera errors are translated.
+
+*Pictures.* Whole-disc photographs for Ganymede, Callisto and Phobos. Objects
+with no photograph get a diagram of their real orbit, from their own figures
+(`utils/objectArt.js`). The live feed has a still from the station. Probe
+tracks keep about four times the points, so gravity assists are curves, and
+the warped grid gathers its mesh round the Sun. The tidal disruption's stream
+is no longer striped: the clumps in it were in step from one side to the
+other, and the raster was read linearly at an angle to its grid.
+
+*Housekeeping.* A texture test page is gone from `public/`, the sitemap lists
+all 90 addresses and a test keeps it so, the Arabic wordmark keeps its 4, and
+`/sky` has a heading.
+
+---
+
 ## 6.0.2
 
 **The exotic objects draw several times faster, and look the same.** At full

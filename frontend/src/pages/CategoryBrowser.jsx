@@ -1,6 +1,6 @@
-import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import { useState, useEffect, useLayoutEffect, useMemo, useCallback, useRef } from 'react';
 import { useSearchParams, useNavigate, useMatch } from 'react-router-dom';
-import { ChevronDown, ChevronLeft, ArrowUpRight, Ruler, Orbit, Pause, SlidersHorizontal, Waves, Waypoints } from 'lucide-react';
+import { ChevronDown, ChevronLeft, ArrowUpRight, Ruler, Orbit, Pause, SlidersHorizontal, Telescope, Waves, Waypoints } from 'lucide-react';
 // STASHED StarfieldBg — uncomment this and the <StarfieldBg /> below to restore it.
 // import StarfieldBg from '../components/StarfieldBg';
 import SolarSystem3D from '../components/SolarSystem3D';
@@ -17,11 +17,11 @@ import TimeControl from '../components/TimeControl';
 import DriftPanel from '../components/DriftPanel';
 import ScenePanel from '../components/ScenePanel';
 import CoachMark from '../components/CoachMark';
-import { CATEGORY_TABS, getObjectsByCategory, getObjectById, resolveTab } from '../data/objectCatalog';
+import { CATEGORY_TABS, getObjectsByCategory, getObjectById, resolveObjectId, resolveTab } from '../data/objectCatalog';
 import { hasSceneBody, PLANETS, MOON_DATA } from '../data/solarSystemBodies';
 import { targetOrbitSpeed } from '../utils/orbitalMotion';
 import { useHorizons } from '../hooks/useHorizons';
-import { useIsMobile, useIsShortViewport, useReducedMotion } from '../hooks/useMediaQuery';
+import { useIsMobile, useIsShortViewport, useIsTouch, useReducedMotion } from '../hooks/useMediaQuery';
 import { useCardStack } from '../hooks/useCardStack';
 import { useHoldTips } from '../hooks/useCoachTips';
 import {
@@ -40,6 +40,10 @@ import {
 import { getRate, setRate, setOffsetDays } from '../utils/simTime';
 import { useI18n } from '../i18n';
 import SceneBack from '../components/SceneBack';
+import SceneDialog from '../components/SceneDialog';
+import { useEscape } from '../hooks/useEscape';
+import { useGoBack } from '../hooks/useGoBack';
+import { useMenuKeys } from '../hooks/useMenuKeys';
 
 // The arrows point from the first letter of the alphabet to the last, so in a
 // right-to-left interface they point the other way — and the alphabet named is
@@ -50,21 +54,26 @@ const SORT_OPTIONS = [
     { value: 'name_za', key: 'catalog.sortZA' },
 ];
 
+const sameFigure = (v) => String(v ?? '').replace(/[~≈\s]/g, '').toLowerCase();
+
 const SortDropdown = ({ value, onChange }) => {
     const { t } = useI18n();
     const [open, setOpen] = useState(false);
     const selected = SORT_OPTIONS.find(o => o.value === value);
 
+    const close = useCallback(() => setOpen(false), []);
+    const { triggerRef, listProps } = useMenuKeys(open, close);
+
     useEffect(() => {
         if (!open) return;
-        const close = () => setOpen(false);
         window.addEventListener('click', close);
         return () => window.removeEventListener('click', close);
-    }, [open]);
+    }, [open, close]);
 
     return (
         <div className="relative" onClick={e => e.stopPropagation()}>
             <button
+                ref={triggerRef}
                 onClick={() => setOpen(o => !o)}
                 aria-expanded={open}
                 aria-haspopup="listbox"
@@ -91,14 +100,15 @@ const SortDropdown = ({ value, onChange }) => {
             </button>
             {open && (
                 <div className="glass animate-fade-in absolute top-full w-44 z-20 overflow-hidden"
-                    style={{ insetInlineEnd: 0, marginTop: 'var(--s-2)', padding: 'var(--s-1)' }} role="listbox">
+                    style={{ insetInlineEnd: 0, marginTop: 'var(--s-2)', padding: 'var(--s-1)' }}
+                    {...listProps} role="listbox" aria-label={t('catalog.sort')}>
                     {SORT_OPTIONS.map(opt => (
                         <button
                             key={opt.value}
                             role="option"
                             aria-selected={opt.value === value}
-                            onClick={() => { onChange(opt.value); setOpen(false); }}
-                            className="sort-option w-full"
+                            onClick={() => { onChange(opt.value); setOpen(false); triggerRef.current?.focus(); }}
+                            className="sort-option w-full focus-ring"
                             style={{
                                 textAlign: 'start', display: 'block',
                                 padding: '9px var(--s-3)', borderRadius: 'var(--r-sm)',
@@ -157,13 +167,18 @@ const SHOW_SPACECRAFT_VIEWER = false;
 const CategoryBrowser = () => {
     const { t, rtl, intl, object: localize, category: localizeCategory } = useI18n();
     const match = useMatch('/object/:id');
-    const id = match?.params?.id;
+    // `/object/moon` means Luna. An address that means nothing keeps its own id:
+    // the page says so instead of opening half of an object.
+    const asked = match?.params?.id;
+    const id = resolveObjectId(asked) ?? asked;
+    const redirectTo = asked && id !== asked ? `/object/${id}` : null;
     const navigate = useNavigate();
     const [searchParams] = useSearchParams();
     const activeTab = resolveTab(searchParams.get('tab'));
     const [sortBy, setSortBy] = useState('default');
     const isMobile = useIsMobile();
     const isShort = useIsShortViewport();
+    const isTouch = useIsTouch();
     // The focused-object view (sheet vs. flanking annotations, where the body
     // sits) also switches to the compact treatment on a landscape phone, which
     // is wide enough to miss the mobile breakpoint but too short for the tall
@@ -363,11 +378,11 @@ const CategoryBrowser = () => {
 
     // Escape leaves a focused object
     useEffect(() => {
-        if (!id) return;
-        const onKey = (e) => { if (e.key === 'Escape') navigate('/'); };
-        window.addEventListener('keydown', onKey);
-        return () => window.removeEventListener('keydown', onKey);
-    }, [id, navigate]);
+        if (redirectTo) navigate(redirectTo, { replace: true });
+    }, [redirectTo, navigate]);
+
+    const goBack = useGoBack();
+    useEscape(!!id, goBack, { page: true });
 
     // Once the camera fly-in settles, the description slides in on its own.
     // The stats sheet stays collapsed until asked for — on desktop the two are
@@ -410,6 +425,21 @@ const CategoryBrowser = () => {
 
     // Returning to the top of the page also returns the browser scroll position
     useEffect(() => { if (id) window.scrollTo({ top: 0, behavior: 'instant' }); }, [id]);
+
+    // Where the description card ends, for the photograph that sits below it.
+    // offsetTop, not a rect: the card slides in on a transform.
+    const descriptionRef = useRef(null);
+    const [descriptionBottom, setDescriptionBottom] = useState(0);
+    useLayoutEffect(() => {
+        const el = descriptionRef.current;
+        if (!el) return undefined;
+        const measure = () => setDescriptionBottom(el.offsetTop + el.offsetHeight);
+        measure();
+        if (typeof ResizeObserver === 'undefined') return undefined;
+        const ro = new ResizeObserver(measure);
+        ro.observe(el);
+        return () => ro.disconnect();
+    }, [object, compactFocus]);
 
     // Lock page scrolling while an object is focused
     useEffect(() => {
@@ -482,7 +512,11 @@ const CategoryBrowser = () => {
     // they are what a section and a row are identified by, and reading them
     // here is how the flanking annotations kept saying MASS on an Arabic page.
     const physicalRows = (object?.stats?.find(s => s.section === 'Physical')?.rows ?? [])
-        .map(r => ({ value: r.valueText ?? r.value, label: r.labelText ?? r.label }));
+        .map(r => ({ value: r.valueText ?? r.value, label: r.labelText ?? r.label }))
+        // Never the headline figure again under another name: Pallas said
+        // "~511 km" twice, as its diameter and as its mean diameter.
+        .filter(r => r.label !== object.keyStatLabel
+            && sameFigure(r.value) !== sameFigure(object.keyStatValue));
     const scrollToCatalog = useCallback(() => {
         // Land with the "Planets — 8 objects" heading just under the header, not
         // a full viewport down — on a phone the scene is shorter than that and
@@ -587,10 +621,13 @@ const CategoryBrowser = () => {
                         card or a scroll to the catalog for the same reason. */}
                     <SystemTitle
                         currentId={DEFAULT_SYSTEM}
-                        compact={isMobile}
+                        compact={compactFocus}
+                        short={isShort}
                         hidden={!!id || pageScrolled || hasInteracted3D}
-                        tagline={t('scene.tagline')}
-                        hint={t(isMobile ? 'scene.hintMobile' : 'scene.hintDesktop')}
+                        // Sideways there is room for the name and what to do, and the
+                        // third line would sit on the Sun.
+                        tagline={isShort ? null : t('scene.tagline')}
+                        hint={t(isMobile || isTouch ? 'scene.hintMobile' : 'scene.hintDesktop')}
                     />
 
                     {/* Imagery stands in for objects the scene cannot place */}
@@ -603,11 +640,17 @@ const CategoryBrowser = () => {
                                 // Compact sits it under the header and above the
                                 // sheet; centring would bury it, since the sheet
                                 // opens over the lower half.
+                                //
+                                // On a desktop it is centred in what the
+                                // description leaves: the card is measured,
+                                // because the longest runs to eight lines in
+                                // Vietnamese and used to end behind the photo.
                                 alignItems: compactFocus ? 'flex-start' : 'center',
-                                paddingTop: compactFocus ? 76 : 0,
+                                paddingTop: compactFocus ? (isShort ? 72 : 122) : descriptionBottom + 20,
+                                paddingBottom: compactFocus ? 0 : 104,
                             }}
                         >
-                            <ObjectHero object={object} compact={compactFocus} />
+                            <ObjectHero object={object} compact={compactFocus} short={isShort} />
                         </div>
                     )}
 
@@ -733,6 +776,7 @@ const CategoryBrowser = () => {
                                 onClick={scrollToCatalog}
                                 aria-label={t('scene.scrollToCatalog')}
                                 data-coach="explore"
+                                data-label-yield
                                 inert={(!!id || pageScrolled) || undefined}
                                 className="chip explore-chip focus-ring"
                                 style={pill}
@@ -852,7 +896,7 @@ const CategoryBrowser = () => {
                     {/* Back to solar system */}
                     {id && (
                         <SceneBack
-                            onClick={() => navigate('/')}
+                            onClick={goBack}
                             title={t('scene.backTitle')}
                             // The shared way out of a full-bleed page — the
                             // night sky and Gargantua put the same control in
@@ -869,6 +913,23 @@ const CategoryBrowser = () => {
                                 pointerEvents: skyDiving ? 'none' : 'auto',
                             }}
                         />
+                    )}
+
+                    {id && !object && (
+                        <SceneDialog
+                            icon={Telescope}
+                            titleAs="h1"
+                            title={t('object.notFoundTitle')}
+                            body={t('object.notFoundBody', { id })}
+                            zIndex={15}
+                            scrim
+                        >
+                            <div className="dialog-actions">
+                                <button className="action-btn focus-ring" onClick={() => navigate('/')}>
+                                    {t('object.notFoundAction')}
+                                </button>
+                            </div>
+                        </SceneDialog>
                     )}
 
                     {/* Desktop annotations flanking the body */}
@@ -897,7 +958,7 @@ const CategoryBrowser = () => {
                                 transitionDelay: id && !skyDiving ? '700ms' : '0ms',
                             }}
                         >
-                            <div className="fa-col fa-start">
+                            <div className="fa-col fa-start" data-label-yield>
                                 <h1 className="font-extrabold leading-none text-white"
                                     style={{
                                         fontSize: 'clamp(1.4rem, 3.4vw, 2.4rem)',
@@ -921,25 +982,25 @@ const CategoryBrowser = () => {
                                 )}
                             </div>
 
-                            <div className="fa-col fa-end">
-                                <p className="fa-figure num-run"><CountUpNumber value={object.keyStatValue} delay={700} /></p>
+                            <div className="fa-col fa-end" data-label-yield>
+                                <p className="fa-figure num-run"><CountUpNumber value={object.keyStatValue} delay={700} style={{ whiteSpace: 'inherit' }} /></p>
                                 <p className="label label-dim" style={{ marginTop: 3 }}>
                                     {object.keyStatLabel}
                                 </p>
                             </div>
 
-                            <div className="fa-col fa-start">
+                            <div className="fa-col fa-start" data-label-yield>
                                 {physicalRows[0] && (<>
-                                    <p className="fa-figure num-run"><CountUpNumber value={physicalRows[0].value} delay={700} /></p>
+                                    <p className="fa-figure num-run"><CountUpNumber value={physicalRows[0].value} delay={700} style={{ whiteSpace: 'inherit' }} /></p>
                                     <p className="label label-dim" style={{ marginTop: 3 }}>
                                         {physicalRows[0].label}
                                     </p>
                                 </>)}
                             </div>
 
-                            <div className="fa-col fa-end">
+                            <div className="fa-col fa-end" data-label-yield>
                                 {physicalRows[1] && (<>
-                                    <p className="fa-figure num-run"><CountUpNumber value={physicalRows[1].value} delay={700} /></p>
+                                    <p className="fa-figure num-run"><CountUpNumber value={physicalRows[1].value} delay={700} style={{ whiteSpace: 'inherit' }} /></p>
                                     <p className="label label-dim" style={{ marginTop: 3 }}>
                                         {physicalRows[1].label}
                                     </p>
@@ -973,13 +1034,13 @@ const CategoryBrowser = () => {
                             transform: descriptionOpen ? 'translateY(0)' : 'translateY(-100%)',
                             transition: `transform ${autoRevealing ? '1.05s' : '0.45s'} cubic-bezier(0.32,0.72,0,1)`,
                         }}>
-                            <div style={{ padding: '72px var(--s-4) var(--s-6)' }}>
+                            <div className="focus-description">
                                 {/* Clear of the header rather than tucked under
                                     it: at 36px the card's top edge landed level
                                     with the wordmark and read as a second row of
                                     chrome instead of as something that had just
                                     arrived over the scene. */}
-                                <div className="glass" style={{ pointerEvents: 'auto', padding: 'var(--s-6)' }}>
+                                <div ref={descriptionRef} data-label-yield className="glass" style={{ pointerEvents: 'auto', padding: 'var(--s-6)' }}>
                                     <p style={{
                                         color: 'rgba(255,255,255,0.80)', lineHeight: 1.7,
                                         fontSize: 'var(--fs-base)', margin: 0,
@@ -1020,8 +1081,10 @@ const CategoryBrowser = () => {
                                 aria-label={t(sheetOpen ? 'scene.hideDetails' : 'scene.showDetails')}
                                 style={{
                                     display: 'flex', flexDirection: 'column', alignItems: 'center',
-                                    width: '100%', background: 'none', border: 'none',
-                                    cursor: 'pointer', padding: '14px 0 6px',
+                                    // As wide as a thumb, not the window: full width it
+                                    // lay over the clock and the photo's credit.
+                                    width: 'fit-content', marginInline: 'auto', background: 'none', border: 'none',
+                                    cursor: 'pointer', padding: '14px 40px 6px',
                                     animation: sheetOpen ? 'none' : 'scrollPromptBob 1.8s var(--ease-inout) infinite',
                                 }}
                             >
@@ -1039,7 +1102,7 @@ const CategoryBrowser = () => {
                                 )}
                             </button>
 
-                            <div ref={sheetScrollRef} style={{
+                            <div ref={sheetScrollRef} data-label-yield={sheetOpen || undefined} style={{
                                 maxHeight: compactFocus ? '58vh' : '60vh',
                                 overflowY: 'auto',
                                 overscrollBehavior: 'contain',
@@ -1075,11 +1138,8 @@ const CategoryBrowser = () => {
                                                 </div>
                                                 {/* Spacecraft get a full stats card of their own directly
                                                     below — operator, launch year, altitude — so a second
-                                                    stat here only repeated one of those. And an asteroid's
-                                                    first physical row is its diameter, which is already the
-                                                    key stat — "~370 m / DIAMETER" twice. */}
-                                                {physicalRows[0] && !isSpacecraft
-                                                    && physicalRows[0].label !== object.keyStatLabel && (
+                                                    stat here only repeated one of those. */}
+                                                {physicalRows[0] && !isSpacecraft && (
                                                     <div>
                                                         <p className="figure num-run" style={{ fontSize: 'var(--fs-base)', margin: 0 }}>{physicalRows[0].value}</p>
                                                         <p className="label" style={{ margin: 0 }}>{physicalRows[0].label}</p>
@@ -1195,6 +1255,7 @@ const CategoryBrowser = () => {
                         overflow: 'hidden',
                         pointerEvents: id ? 'none' : 'auto',
                     }}
+                    inert={!!id || undefined}
                 >
                     <SpaceDataStrip />
                 </div>
@@ -1215,6 +1276,9 @@ const CategoryBrowser = () => {
                     worse than the alternative. */}
                 <div
                     id="catalog"
+                    // Collapsed is not gone: without this its cards and sort
+                    // menu stayed in the tab order behind a focused object.
+                    inert={!!id || undefined}
                     className="transition-all duration-500 ease-in-out flex flex-col gap-6 px-4 md:px-8"
                     style={{
                         opacity: id ? 0 : 1,

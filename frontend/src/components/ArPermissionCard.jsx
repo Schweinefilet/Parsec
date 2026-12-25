@@ -26,7 +26,7 @@ const ArPermissionCard = ({ onEnable, onCancel, asking, error }) => {
             scrim zIndex={25}
         >
             <p className="dialog-note">{t('nightSky.arExperimental')}</p>
-            {error && <p className="dialog-error">{error}</p>}
+            {error && <p className="dialog-error">{t(error)}</p>}
             <div className="dialog-actions">
                 <button onClick={onCancel} disabled={asking} className="action-btn focus-ring" data-variant="quiet">
                     {t('nightSky.arCancel')}

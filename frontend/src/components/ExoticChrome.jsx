@@ -1,5 +1,4 @@
 import { useState, useEffect, useCallback } from 'react';
-import { useNavigate } from 'react-router-dom';
 import { Monitor } from 'lucide-react';
 import EdgeTab from './EdgeTab';
 import CoachMark from './CoachMark';
@@ -9,6 +8,8 @@ import ExoticPicker from './ExoticPicker';
 import { useIsMobile, useIsShortViewport, useIsTouch, useReducedMotion } from '../hooks/useMediaQuery';
 import { QUALITY_ORDER } from '../utils/gargantuaCamera';
 import { useI18n } from '../i18n';
+import { useEscape } from '../hooks/useEscape';
+import { useGoBack } from '../hooks/useGoBack';
 
 // The chrome every /exotic object shares — Gargantua's page (GargantuaPage)
 // and the rest (ExoticPage) — so the two can't drift apart: the picker with the
@@ -51,7 +52,7 @@ let phoneAccepted = false;
 /** The phone warning, shown instead of the page (its children) until accepted. */
 export function PhoneGate({ body, children }) {
     const { t } = useI18n();
-    const navigate = useNavigate();
+    const goBack = useGoBack();
     const isMobile = useIsMobile();
     const isTouch = useIsTouch();
     const [accepted, setAccepted] = useState(phoneAccepted);
@@ -61,13 +62,13 @@ export function PhoneGate({ body, children }) {
     const accept = () => { phoneAccepted = true; setAccepted(true); };
     return (
         <ExoticFrame>
-            <SceneBack onClick={() => navigate('/')} />
+            <SceneBack onClick={goBack} />
             <SceneDialog icon={Monitor} title={t('gargantua.desktopTitle')} body={body}>
                 <div className="dialog-actions">
                     <button className="action-btn focus-ring" onClick={accept}>
                         {t('gargantua.runAnyway')}
                     </button>
-                    <button className="action-btn focus-ring" data-variant="quiet" onClick={() => navigate('/')}>
+                    <button className="action-btn focus-ring" data-variant="quiet" onClick={goBack}>
                         {t('nav.back')}
                     </button>
                 </div>
@@ -154,12 +155,7 @@ export function ExoticSettings({ label, closeLabel, children }) {
 
     const toggleOpen = () => { if (!open) endCoach(true); setOpen((v) => !v); };
 
-    useEffect(() => {
-        if (!open) return undefined;
-        const onKey = (e) => { if (e.key === 'Escape') setOpen(false); };
-        document.addEventListener('keydown', onKey);
-        return () => document.removeEventListener('keydown', onKey);
-    }, [open]);
+    useEscape(open, () => setOpen(false));
 
     useEffect(() => {
         if (coachSeen) return undefined;
