@@ -16,6 +16,26 @@ Every release is a commit titled with its version. The version in
 
 ---
 
+## 6.1.1
+
+**WR 104 lets you zoom in twenty-five times closer.** The wheel used to stop
+5 AU from the middle of the orbit, which is empty space: the two stars are
+2.4 AU apart. It now goes to 0.2 AU from the companion star, four of its radii.
+
+On the way in the camera's aim moves from the middle of the orbit to that star
+and follows it round. The clock slows with distance, or the wind would cross a
+close-up in a tenth of a second. The star, a flat white dot until now, has a
+face: blue at the limb, white in the middle, faintly mottled, a display choice
+like the shock's colour. The gas round it is exposed for it, so it doesn't
+turn to white haze, and the camera is kept 0.4 AU off the Wolf–Rayet star.
+
+*The shock, up close.* Hatching in it came from steps as long as it is thick
+that read the gas's clumps at one end; they are shorter now and take the mean
+of both ends. The clumps also pinched to a point at its tip, which drew a dark
+crack there, and are evened out round the axis.
+
+---
+
 ## 6.1.0
 
 **The torn-apart star and WR 104, done again from the physics up.** Both had

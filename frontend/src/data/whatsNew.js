@@ -16,6 +16,7 @@ export const WHATS_NEW = [
         changes: [
             'The star torn apart by a black hole has been redone. It falls in slowly enough to watch, stretches into a stream of glowing threads, whips round the hole and crashes into itself in a white-hot flash, and what is left settles into a proper disk. The camera keeps up with all of it.',
             'WR 104 now shows a dozen turns of its dust spiral instead of two, coloured by how hot the dust is, from blue-white in the middle to deep red. It is a prediction of what an infrared telescope could see; the view Keck really had is one tap away.',
+            'You can zoom much further into WR 104: past the shock where its two winds collide, right down to the face of the companion star.',
             'Two new shots of WR 104: the engine room, where the winds of its two stars collide, and a pull-back from there out to the whole spiral.',
         ],
     },

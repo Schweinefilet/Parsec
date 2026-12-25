@@ -24,7 +24,7 @@
 // branch, and the frame costs everything the branch was meant to skip.
 
 import { SIMPLEX, COLOUR_GLSL, SKY_GLSL, KERR_GLSL } from './gargantuaShaders';
-import { CLUMP_PERIODS } from './pinwheel';
+import { CLUMP_PERIODS, OB_RADIUS } from './pinwheel';
 import { GAPS, PLANETS } from './protoplanetaryDisk';
 
 /** Upper bound on every integration loop; `uMaxSteps` picks the real count. */
@@ -1133,6 +1133,7 @@ vec3 clumps(float orbit, float beta, float span) {
 // Where the dust and the shock are, shared by the pass that marches them.
 const PINWHEEL_UNIFORMS = /* glsl */ `
 #define CLUMP_PERIODS ${CLUMP_PERIODS}.0
+#define OB_RADIUS ${OB_RADIUS}
 
 uniform float uTheta;   // the cone's half-angle
 uniform float uWidth;   // the dust shell's angular half-thickness
@@ -1388,7 +1389,7 @@ vec4 engine(vec3 ro, vec3 rd) {
     float turn = 6.2831853 / uPeriod;
     float now = turn * uDays - uSkew;
     vec3 col = vec3(0.0);
-    float trans = 1.0, dWas = 1e3, tWas = t;
+    float trans = 1.0, dWas = 1e3, tWas = t, lumpsWas = -1.0;
     for (int i = 0; i < 170; i++) {
         if (t >= t1 || trans < 0.01) break;
         vec3 x = ro + t * rd;
@@ -1406,14 +1407,22 @@ vec4 engine(vec3 ro, vec3 rd) {
         // Signed distance to the bow, near enough; inside it is the O/B star's side.
         float d = (s + uNose.x + uNose.y - root) / sqrt(1.0 + lead * lead);
         float thick = 0.022 + 0.03 * db;
-        float dt = clamp(min(max(0.7 * abs(d), 1.0 * thick), 0.42 * da + 0.05), 0.03, 7.0);
+        float dt = clamp(min(max(0.7 * abs(d), 0.6 * thick), min(0.42 * da, 0.6 * db) + 0.05), 0.016, 7.0);
         if (dWas < 1e2) {
             float h = t - tWas;
             float u0 = dWas / thick, u1 = d / thick;
             float sheet = abs(u1 - u0) > 0.02 ? 1.7724539 * (halfErf(u1) - halfErf(u0)) / (u1 - u0) : exp(-u1 * u1);
             // The gas in it streams away, in the clumps that will be the dust's.
             float beta = atan(off.y, off.x);
-            float lumps = min(abs(u0), abs(u1)) < 2.5 || u0 * u1 < 0.0 ? textureLod(uClumps, vec2((uDays - db * 1.6 / uV) / (uPeriod * CLUMP_PERIODS) * 7.0, beta / 6.2831853), 0.0).r : 0.0;
+            float lumps = 0.0, lumpsNow = -1.0;
+            if (min(abs(u0), abs(u1)) < 2.5 || u0 * u1 < 0.0) {
+                lumpsNow = textureLod(uClumps, vec2((uDays - db * 1.6 / uV) / (uPeriod * CLUMP_PERIODS) * 7.0, beta / 6.2831853), 0.0).r;
+                // Round the axis they would all pinch to a point: evened out there.
+                lumpsNow = mix(textureLod(uClumpsFar, vec2(0.5), 9.0).r, lumpsNow, smoothstep(0.5, 3.0, rho / uNose.x));
+                // Over the step, not at its end: that drew hatching.
+                lumps = lumpsWas < 0.0 ? lumpsNow : 0.5 * (lumpsNow + lumpsWas);
+            }
+            lumpsWas = lumpsNow;
             float far = db / uNose.x;
             // Hardest at the nose, where the winds meet head on.
             float hard = 1.0 / (1.0 + 0.32 * far * far) + 0.03 / (1.0 + 0.02 * db * db);
@@ -1447,6 +1456,8 @@ void main() {
         vec4 e = engine(uCamPos, rd);
         g.rgb = g.rgb * mix(1.0, e.a, uEngine) + uEngine * e.rgb * sqrt(g.a);
         g.a *= mix(1.0, e.a, uEngine);
+        // Exposed for the star as it fills the frame, or the gas round it is a white haze.
+        g.rgb *= mix(0.3, 1.0, smoothstep(0.2, 4.5, length(uCamPos - uStarB)));
     }
     outColor = vec4(sane(g.rgb), clamp(g.a, 0.0, 1.0));
 }
@@ -1491,13 +1502,30 @@ void main() {
         float off = sqrt(max(dot(cs, cs) - tc * tc, 0.0)) / tc;
         // The O/B star's face is sharp; the Wolf–Rayet star's is its wind,
         // thinning outwards, round a core too small and hot to see.
-        float size = (k == 0 ? 0.03 : 0.05) / tc;
+        float size = k == 0 ? 0.03 / tc : OB_RADIUS / sqrt(max(dot(cs, cs) - OB_RADIUS * OB_RADIUS, 1e-6));
         float px = max(uPixelAngle, size);
         vec3 tint = k == 0 ? vec3(0.8, 0.95, 1.1) : vec3(0.55, 0.72, 1.35);
         float q = off / px;
-        float disc = k == 0 ? exp(-q * q * 0.8) : 1.0 - smoothstep(0.85, 1.15, q);
+        float soft = mix(0.15, 0.012, smoothstep(4.0, 60.0, size / uPixelAngle));
+        float disc = k == 0 ? exp(-q * q * 0.8) : 1.0 - smoothstep(1.0 - soft, 1.0 + soft, q);
+        // Near enough to have a face: darker and bluer to the limb, faintly mottled,
+        // and dimmed to just under where the bloom starts, which would blotch it.
+        float cover = disc;
+        float face = k == 0 ? 0.0 : smoothstep(12.0, 70.0, size / uPixelAngle);
+        if (face > 0.0 && q < 1.1) {
+            float mu = sqrt(max(1.0 - q * q, 0.0));
+            vec3 n = normalize(rd * (tc - OB_RADIUS * mu) - cs);
+            float mottle = snoise(n * 5.0 + vec3(0.0, 0.0, uTime * 0.05)) + 0.6 * snoise(n * 13.0 - vec3(uTime * 0.07, 0.0, 0.0));
+            // The gas behind it doesn't show through. (Done here, not where the gas
+            // is marched: that is coarser, and left a seam round the edge.)
+            col *= 1.0 - 0.9 * face * disc;
+            tint = mix(tint, vec3(0.74, 0.86, 1.3), face * mu);
+            disc *= mix(1.0, (0.17 + 0.075 * mu) * (1.0 + 0.09 * mottle), face);
+        }
         float near = mix(1.0, 0.45, uEngine);
         float halo = 0.12 * exp(-q * 0.55) + 0.02 / (1.0 + 0.06 * q * q) * near;
+        // Close to, its glare is round it and not over its face.
+        halo = mix(halo, 0.3 * exp(-2.6 * max(q - 1.0, 0.0)) * (1.0 - cover), face);
         col += tint * uStarDim * ((k == 0 ? 3.2 : 4.2) * disc + halo * (k == 0 ? 2.0 : 1.3));
     }
     outColor = vec4(sane(col), 1.0);

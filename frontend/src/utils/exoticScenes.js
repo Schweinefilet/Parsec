@@ -89,8 +89,8 @@ export const EXOTIC = {
     wr104: {
         // In AU. The dust is marched, each step sized to the shell it is in.
         base: { stepScale: 1, maxSteps: 640 },
-        minDist: 5, maxDist: 6000,
-        // Its shots run from among the stars to outside the whole spiral.
+        minDist: 0.2, maxDist: 6000,
+        // From four radii off the companion star to outside the whole spiral.
         logZoom: true,
         exposure: 0.95,
         bloom: { strength: 0.22, radius: 0.45, threshold: 1.0 },

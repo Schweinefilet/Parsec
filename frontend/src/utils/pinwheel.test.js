@@ -3,9 +3,47 @@ import {
     WR104, MASSES, outflowAuPerDay, outflowKmPerS, armSpacing, dustOnset, shockHalfAngle, dustTemperature,
     kBandPlanck, coneAxis, dustDensity, spiralCrossings, orbitSeparation, coneTrail, starPositions,
     MID_BANDS, planckAt, bandGlow, midInfrared, marchDust, shockBow, bowAt, pullBackPose, PULL_BACK, SHELL_WIDTH,
+    OB_RADIUS, WR_KEEP_OUT, closeAim, keepOffStar, orbitSeconds,
 } from './pinwheel';
+import { EXOTIC } from './exoticScenes';
 
 const opts = { theta: shockHalfAngle(0.02), width: 0.08 };
+
+describe('WR 104 close in', () => {
+    const [starA, starB] = starPositions(40);
+
+    it('looks at the middle of the orbit from afar and at the companion star up close', () => {
+        expect(closeAim(PULL_BACK.from, starB).every((v) => v === 0)).toBe(true);
+        expect(closeAim(4300, starB).every((v) => v === 0)).toBe(true);
+        closeAim(EXOTIC.wr104.minDist, starB).forEach((v, i) => expect(v).toBeCloseTo(starB[i], 12));
+    });
+
+    it('stops outside the companion star, with all of its face in frame', () => {
+        const { minDist, shots } = EXOTIC.wr104;
+        expect(minDist).toBeGreaterThan(2 * OB_RADIUS);
+        expect(Math.asin(OB_RADIUS / minDist)).toBeLessThan(shots.engine.fov / 2);
+    });
+
+    it('keeps the camera out of the Wolf–Rayet star, and leaves it alone elsewhere', () => {
+        const near = [starA[0] + 0.1, starA[1], 0.05];
+        const off = keepOffStar(near, starA);
+        expect(Math.hypot(...off.map((v, i) => v - starA[i]))).toBeCloseTo(WR_KEEP_OUT, 12);
+        expect(keepOffStar(starA, starA).every(Number.isFinite)).toBe(true);
+        expect(keepOffStar(starB, starA)).toBe(starB);
+    });
+
+    it('runs the orbit slower the closer in, without a jump', () => {
+        expect(orbitSeconds(4300)).toBeCloseTo(20, 6);
+        expect(orbitSeconds(8.5)).toBeCloseTo(80, 6);
+        let was = Infinity;
+        for (let d = 0.2; d < 6000; d *= 1.01) {
+            const s = orbitSeconds(d);
+            expect(s).toBeLessThanOrEqual(was + 1e-9);
+            if (was < Infinity) expect(s / was).toBeGreaterThan(0.98);
+            was = s;
+        }
+    });
+});
 
 describe('WR 104', () => {
     it('expands at about 1250 km/s, the speed of a WC9 star’s wind', () => {

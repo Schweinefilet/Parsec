@@ -959,7 +959,12 @@ built.
   (`shockBow`), its colour a display choice. "Pull back" (`SCRIPTS.pullBack`
   in `Exotic3D.jsx`, `pullBackPose`) goes from there to the whole spiral,
   7 to 4300 AU in 15 s at an even rate of e-folds; any press, wheel or key
-  stops it. The tests pin the wind speed, the spacing, the cone fit, the
+  stops it. The wheel goes on in to 0.2 AU from the O/B star: from 6.5 AU the
+  camera's aim eases from the middle of the orbit to that star (`closeAim`),
+  the clock slows with distance (`orbitSeconds`), `keepOffStar` holds it off
+  the Wolf–Rayet star, and the gas is dimmed to suit the star's brightness.
+  Its face is kept just under the bloom's threshold, which would blotch it.
+  The tests pin the wind speed, the spacing, the cone fit, the
   dust's position against `spiralCrossings`, the pattern's rotation once per
   orbit, the bands' order from hot to cold and the shock's momentum balance.
   The stars' masses are assumed (10 and 20 suns); only the separation they

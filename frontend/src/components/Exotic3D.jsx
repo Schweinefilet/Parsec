@@ -357,6 +357,8 @@ export default function Exotic3D({ id, settings, shot, onHud, onShotDone, onLost
                     cam.fov = p.fov; goal.fov = p.fov;
                 }
             }
+            // Or only says what to look at (WR 104's companion star, close in).
+            else if (hud.look) look = [...hud.look];
             u.uTanHalfFov.value = Math.tan(cam.fov / 2);
             u.uPixelAngle.value = (2 * Math.tan(cam.fov / 2)) / u.uResolution.value.y;
             // A system that orbits (Roche) turns under a camera that holds
@@ -366,7 +368,8 @@ export default function Exotic3D({ id, settings, shot, onHud, onShotDone, onLost
             const f = turnFrame(cameraFrame({
                 dist: Math.max(Math.abs(cam.dist), 1e-3), az: cam.az - turned, el: cam.el, roll: cam.roll,
             }), cam.turn);
-            u.uCamPos.value.fromArray(f.pos.map((v, i) => v + look[i]));
+            const at = f.pos.map((v, i) => v + look[i]);
+            u.uCamPos.value.fromArray(hud.keepOff ? hud.keepOff(at) : at);
             // Looking at something beside the hole can put the camera on top of it.
             const { keepOut } = def;
             if (keepOut && u.uCamPos.value.length() < keepOut) u.uCamPos.value.setLength(keepOut);
