@@ -16,6 +16,17 @@ Every release is a commit titled with its version. The version in
 
 ---
 
+## 6.0.4
+
+**Labels keep off the Sun's flare, and moons get half the fill light.** In the two compressed layouts, Venus and Earth could still print their names
+against the flare round the Sun. The space labels leave for it is wider.
+
+The fill light 6.0.3 gave a focused moon is halved, so the sunlit limb stands
+out a little more. The difference is small: most of what shows the face is the
+scene's own ambient light, which the broken shadow test had been hiding.
+
+---
+
 ## 6.0.3
 
 **A sweep of the whole site for what was broken, hidden or hard to read.**
