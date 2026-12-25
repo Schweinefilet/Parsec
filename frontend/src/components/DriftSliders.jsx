@@ -6,9 +6,8 @@ import {
 import { useI18n } from '../i18n';
 
 /**
- * The heading (label + reset), the two bipolar sliders, and the paused note —
- * the shared core of the phone's DriftPanel popover and the desktop ScenePanel
- * drawer. The store is the module singleton in utils/driftControl; this mirrors
+ * The heading (label + reset) and the two bipolar sliders — the shared core of
+ * the phone's DriftPanel popover and the desktop ScenePanel drawer. The store is the module singleton in utils/driftControl; this mirrors
  * it for the inputs and writes back on change. Nudging a slider while the drift
  * is off turns it back on through `onWake` — adjusting a motion you cannot see
  * is pointless.
@@ -79,12 +78,6 @@ const DriftSliders = ({ driftOn, onWake }) => {
                     />
                 </label>
             ))}
-
-            {!driftOn && (
-                <p className="drawer-note">
-                    {t('scene.driftPaused')}
-                </p>
-            )}
         </div>
     );
 };

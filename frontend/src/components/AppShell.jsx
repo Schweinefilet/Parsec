@@ -448,7 +448,6 @@ const AppShell = ({ children }) => {
                                     <Link
                                         to="/satellites"
                                         onClick={handleTrackerClick}
-                                        title={t('nav.trackerTitle')}
                                         aria-label={t('nav.tracker')}
                                         data-on={pathname === '/satellites' || undefined}
                                         className="chrome-btn focus-ring"
@@ -462,7 +461,6 @@ const AppShell = ({ children }) => {
                                     <Link
                                         to="/sky"
                                         onClick={handleSkyClick}
-                                        title={t('nav.skyTitle')}
                                         aria-label={t('nav.sky')}
                                         data-on={pathname === '/sky' || undefined}
                                         className="chrome-btn focus-ring"
@@ -475,7 +473,6 @@ const AppShell = ({ children }) => {
                                 <DockItem label={t('nav.exotic')}>
                                     <Link
                                         to="/exotic"
-                                        title={t('nav.exoticTitle')}
                                         aria-label={t('nav.exotic')}
                                         data-on={onExotic || undefined}
                                         className="chrome-btn focus-ring"

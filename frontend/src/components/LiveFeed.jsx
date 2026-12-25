@@ -30,8 +30,6 @@ const LiveFeed = ({ satellite }) => {
                     {t('feed.none', {
                         name: bodyName(satellite?.shortName ?? satellite?.name ?? ''),
                     })}
-                    {t(satellite?.id === 'hubble' || satellite?.id === 'chandra'
-                        ? 'feed.noneTelescope' : 'feed.noneOther')}
                 </p>
             </div>
         );
@@ -43,14 +41,9 @@ const LiveFeed = ({ satellite }) => {
     return (
         <div className="glass" style={{ marginTop: 'var(--s-4)', padding: 'var(--s-6)' }}>
             <div className="flex flex-wrap items-baseline justify-between gap-3" style={{ marginBottom: 'var(--s-3)' }}>
-                <div style={{ minWidth: 0 }}>
-                    <p className="label" style={{ margin: 0 }}>
-                        {t('feed.title')}
-                    </p>
-                    <p style={{ margin: '3px 0 0', fontSize: 'var(--fs-base)', fontWeight: 700, color: 'var(--text-primary)' }}>
-                        {live.titleKey ? t(live.titleKey) : live.title}
-                    </p>
-                </div>
+                <p className="label" style={{ margin: 0 }}>
+                    {t('feed.title')}
+                </p>
                 <a
                     href={`https://www.youtube.com/watch?v=${live.id}`}
                     target="_blank"
@@ -106,9 +99,6 @@ const LiveFeed = ({ satellite }) => {
                         </span>
                         <span style={{ fontSize: 'var(--fs-sm)', fontWeight: 700, color: 'rgba(255,255,255,0.92)' }}>
                             {t('feed.play')}
-                        </span>
-                        <span style={{ fontSize: 'var(--fs-xs)', color: 'rgba(255,255,255,0.85)', maxWidth: 300, textAlign: 'center' }}>
-                            {t('feed.lazy')}
                         </span>
                     </button>
                 )}
