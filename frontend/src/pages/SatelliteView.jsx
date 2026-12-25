@@ -533,9 +533,9 @@ const SatelliteView = () => {
                                             {inRange && t('tracker.aboveHorizon')}
                                         </p>
                                     </>
-                                ) : (
+                                ) : geoError && (
                                     <p style={{ margin: '3px 0 0', fontSize: 'var(--fs-sm)', color: 'var(--text-secondary)' }}>
-                                        {geoError ?? t('tracker.shareLocation', { name: bodyName(def.shortName) })}
+                                        {geoError}
                                     </p>
                                 )}
                             </div>

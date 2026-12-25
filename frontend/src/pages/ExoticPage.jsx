@@ -341,7 +341,6 @@ function ExoticView({ id }) {
 }
 
 const ExoticPage = () => {
-    const { t } = useI18n();
     const goBack = useGoBack();
     const params = useParams();
     const { search } = useLocation();
@@ -356,7 +355,7 @@ const ExoticPage = () => {
     if (id === 'gargantua') return <GargantuaPage />;
 
     return (
-        <PhoneGate body={t('exotic.desktopBody')}>
+        <PhoneGate>
             <ExoticFrame>
                 {/* First, so it is first to a keyboard too, as on Gargantua. */}
                 <SceneBack onClick={goBack} />

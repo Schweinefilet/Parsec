@@ -2,17 +2,17 @@
 // orbital: { a (AU), period (days), phase (radians) } — used to compute distance-from-Earth series
 
 export const CATEGORY_TABS = [
-    { id: 'stars',     label: 'Stars',     description: 'Stellar Objects' },
-    { id: 'planets',    label: 'Planets',    description: 'Solar System Planets' },
+    { id: 'stars',     label: 'Stars' },
+    { id: 'planets',    label: 'Planets' },
     { id: 'dwarf-planets', label: 'Dwarf Planets', description: 'Pluto and similar worlds' },
-    { id: 'moons',      label: 'Moons',      description: 'Natural Satellites' },
+    { id: 'moons',      label: 'Moons' },
     { id: 'exoplanets', label: 'Exoplanets', description: 'Planets Beyond Our Sun' },
     { id: 'deep-sky',   label: 'Deep Sky',   description: 'Galaxies, Nebulae & Clusters' },
     { id: 'neos',       label: 'NEOs',       description: 'Near-Earth Objects' },
-    { id: 'asteroid',          label: 'Asteroids',       description: 'Main Belt & Notable Asteroids' },
-    { id: 'comet',             label: 'Comets',          description: 'Periodic & Notable Comets' },
-    { id: 'space-stations',    label: 'Space Stations',  description: 'Crewed orbital outposts' },
-    { id: 'space-telescopes',  label: 'Space Telescopes',description: 'Orbital observatories' },
+    { id: 'asteroid',          label: 'Asteroids' },
+    { id: 'comet',             label: 'Comets' },
+    { id: 'space-stations',    label: 'Space Stations' },
+    { id: 'space-telescopes',  label: 'Space Telescopes' },
     { id: 'deep-space-probes', label: 'Deep Space',      description: 'Interplanetary & beyond' },
     { id: 'historical',        label: 'Historical',      description: 'Pioneer spacecraft' },
 ];
@@ -28,7 +28,7 @@ export const OBJECTS = [
         keyStatValue: 'G2V',
         secondaryStatLabel: 'Age',
         secondaryStatValue: '4.6 billion years',
-        description: 'The Sun is the star at the center of the Solar System and the source of nearly all energy driving life and weather on Earth. Its gravity keeps the planets in orbit, while nuclear fusion in its core powers the light and heat that reach every world in the system.',
+        description: 'The Sun is the star at the center of the Solar System and the source of nearly all energy driving life and weather on Earth. Its gravity keeps the planets in orbit, while nuclear fusion in its core powers its light and heat.',
         stats: [
             { section: 'Physical', rows: [
                 { label: 'Mass',              value: '1.989 × 10³⁰ kg' },
@@ -134,7 +134,7 @@ export const OBJECTS = [
         keyStatValue: '365.25 days',
         secondaryStatLabel: 'Distance from Sun',
         secondaryStatValue: '1.000 AU',
-        description: 'Our home planet, the only known body in the universe confirmed to harbor life. Earth\'s liquid water oceans, protective magnetic field, and nitrogen-oxygen atmosphere create a uniquely habitable environment.',
+        description: 'The only known body in the universe confirmed to harbor life. Liquid water oceans, a protective magnetic field, and a nitrogen-oxygen atmosphere make it habitable.',
         orbital: { a: 1.0, period: 365.25, phase: 0.0 },
         stats: [
             { section: 'Physical', rows: [
@@ -205,7 +205,7 @@ export const OBJECTS = [
         keyStatValue: '11.86 years',
         secondaryStatLabel: 'Distance from Sun',
         secondaryStatValue: '5.203 AU',
-        description: 'The largest planet, with a mass more than twice that of all other planets combined. Jupiter\'s Great Red Spot is a centuries-old storm larger than Earth, and its powerful magnetosphere creates spectacular auroras.',
+        description: "The largest planet, with a mass more than twice that of all other planets combined. Jupiter's Great Red Spot is a centuries-old storm larger than Earth, and its powerful magnetosphere creates auroras.",
         orbital: { a: 5.203, period: 4332.6, phase: 0.3 },
         stats: [
             { section: 'Physical', rows: [
@@ -240,7 +240,7 @@ export const OBJECTS = [
         keyStatValue: '29.46 years',
         secondaryStatLabel: 'Distance from Sun',
         secondaryStatValue: '9.537 AU',
-        description: 'Saturn\'s iconic ring system, spanning 282,000 km but only 10–100 m thick, is made of ice and rock. The least dense planet, Saturn would float in water if a large enough ocean existed.',
+        description: "Saturn's ring system, spanning 282,000 km but only 10–100 m thick, is made of ice and rock. The least dense planet, Saturn would float in water if a large enough ocean existed.",
         orbital: { a: 9.537, period: 10759.2, phase: 1.2 },
         stats: [
             { section: 'Physical', rows: [
@@ -871,7 +871,7 @@ export const OBJECTS = [
         keyStatValue: '1.888 days',
         secondaryStatLabel: 'Parent Body',
         secondaryStatValue: 'Saturn',
-        description: 'Tethys is one of Saturn\'s larger icy moons, dominated by two outstanding geological features: the enormous Odysseus impact crater and the Ithaca Chasma, a valley system stretching three-quarters of the way around the moon.',
+        description: "Tethys is one of Saturn's larger icy moons, with the enormous Odysseus impact crater and the Ithaca Chasma, a valley system stretching three-quarters of the way around the moon.",
         orbital: { a: 0.00197, period: 1.888, phase: 1.0, e: 0.0001 },
         stats: [
             { section: 'Physical', rows: [
@@ -961,7 +961,7 @@ export const OBJECTS = [
         keyStatValue: '79.33 days',
         secondaryStatLabel: 'Parent Body',
         secondaryStatValue: 'Saturn',
-        description: 'Iapetus is one of the most visually striking moons in the Solar System, with one hemisphere as dark as coal and the other as bright as snow. This two-tone appearance puzzled astronomers for centuries and is caused by a buildup of dark dust on its leading face.',
+        description: 'Iapetus has one hemisphere as dark as coal and the other as bright as snow, caused by a buildup of dark dust on its leading face.',
         orbital: { a: 0.0238, period: 79.33, phase: 4.2, e: 0.029 },
         stats: [
             { section: 'Physical', rows: [
@@ -1051,7 +1051,7 @@ export const OBJECTS = [
         keyStatValue: '4.144 days',
         secondaryStatLabel: 'Parent Body',
         secondaryStatValue: 'Uranus',
-        description: 'Umbriel is the darkest of Uranus\'s major moons, with a uniformly ancient and heavily cratered surface that suggests little geological activity since its formation. A mysterious bright ring inside the Wunda crater on its equator remains unexplained.',
+        description: "Umbriel is the darkest of Uranus's major moons, with a uniformly ancient and heavily cratered surface that suggests little geological activity since its formation. A bright ring inside the Wunda crater on its equator remains unexplained.",
         orbital: { a: 0.00178, period: 4.144, phase: 5.0, e: 0.004 },
         stats: [
             { section: 'Physical', rows: [
@@ -1265,7 +1265,7 @@ export const OBJECTS = [
         keyStatValue: '51 ly',
         secondaryStatLabel: 'Orbital Period',
         secondaryStatValue: '4.23 days',
-        description: 'The first exoplanet confirmed around a Sun-like star, discovered in 1995 — a landmark in astronomy. A "hot Jupiter," it orbits 100× closer to its star than Jupiter orbits the Sun, reaching surface temperatures near 1,200 °C.',
+        description: 'The first exoplanet confirmed around a Sun-like star, discovered in 1995. A "hot Jupiter," it orbits 100× closer to its star than Jupiter orbits the Sun, reaching surface temperatures near 1,200 °C.',
         stats: [
             { section: 'Physical', rows: [
                 { label: 'Min. Mass',         value: '0.472 MJup' },
@@ -1543,7 +1543,7 @@ export const OBJECTS = [
         keyStatValue: '6,500 ly',
         secondaryStatLabel: 'Visual Magnitude',
         secondaryStatValue: '+6.4 (M16)',
-        description: 'Elephant trunk pillars of gas and dust in the Eagle Nebula where new stars are forming. One of the most iconic Hubble images (1995). JWST\'s 2022 image revealed previously unseen young stars embedded within.',
+        description: "Elephant trunk pillars of gas and dust in the Eagle Nebula where new stars are forming. Photographed by Hubble in 1995; JWST's 2022 image revealed previously unseen young stars embedded within.",
         stats: [
             { section: 'Physical', rows: [
                 { label: 'Pillar Height',     value: '4–5 light-years' },
@@ -1792,7 +1792,7 @@ export const OBJECTS = [
         keyStatValue: '3.5–8.5 m',
         secondaryStatLabel: 'Closest Approach',
         secondaryStatValue: '3,600 km (Jan 2023)',
-        description: 'A small asteroid that passed just 3,600 km above Earth\'s surface on January 26, 2023 — inside the orbit of geostationary satellites and one of the closest flybys ever recorded. It passed safely without incident.',
+        description: "A small asteroid that passed just 3,600 km above Earth's surface on January 26, 2023 — inside the orbit of geostationary satellites and one of the closest flybys ever recorded.",
         orbital: { a: 1.053, period: 395.5, phase: 2.8, e: 0.403 },
         stats: [
             { section: 'Physical', rows: [
@@ -1856,7 +1856,7 @@ export const OBJECTS = [
         keyStatValue: '~511 km',
         secondaryStatLabel: 'Distance from Sun',
         secondaryStatValue: '2.77 AU',
-        description: 'Pallas is the third-largest asteroid in the main belt, notable for its unusually high orbital inclination of ~35° — among the highest of any large main-belt asteroid. Its primitive, carbonaceous surface composition suggests it is an early Solar System remnant. Pallas appears heavily cratered and was recently imaged by the VLT, revealing a heavily battered surface.',
+        description: 'Pallas is the third-largest asteroid in the main belt, with an orbital inclination of ~35°, among the highest of any large main-belt asteroid. Its primitive, carbonaceous surface composition suggests it is an early Solar System remnant. VLT images show a heavily cratered surface.',
         orbital: { a: 2.772, period: 1686.0, phase: 0.7, e: 0.231 },
         stats: [
             { section: 'Physical', rows: [
@@ -2040,7 +2040,7 @@ export const OBJECTS = [
         operator: 'NASA / ESA',
         currentStatus: 'active',
         altitude: '547 km LEO',
-        description: "The Hubble Space Telescope has fundamentally transformed our understanding of the universe since its 1990 launch. Serviced five times by Space Shuttle crews, Hubble determined the universe's expansion rate, confirmed the existence of supermassive black holes in most large galaxies, revealed deep-field views of thousands of galaxies in tiny patches of sky, and produced some of history's most iconic scientific images.",
+        description: "Launched in 1990 and serviced five times by Space Shuttle crews, Hubble determined the universe's expansion rate, confirmed the existence of supermassive black holes in most large galaxies, and revealed thousands of galaxies in tiny patches of sky.",
         stats: [
             { section: 'Physical', rows: [
                 { label: 'Operator',        value: 'NASA / ESA' },
@@ -2110,7 +2110,7 @@ export const OBJECTS = [
         operator: 'NASA',
         currentStatus: 'active',
         altitude: 'Highly elliptical: 9,942–140,000 km',
-        description: "Chandra is NASA's flagship X-ray space observatory, studying some of the universe's most energetic phenomena: black holes, neutron stars, supernovae, and galaxy clusters. Its highly elliptical orbit takes it one-third of the way to the Moon, keeping it above Earth's radiation belts for up to 55 hours per orbit. Chandra has revealed X-ray jets from quasars, measured dark matter distribution in clusters, and imaged the remnants of stellar explosions.",
+        description: "Chandra is NASA's X-ray space observatory, studying black holes, neutron stars, supernovae, and galaxy clusters. Its highly elliptical orbit takes it one-third of the way to the Moon, keeping it above Earth's radiation belts for up to 55 hours per orbit. Chandra has revealed X-ray jets from quasars, measured dark matter distribution in clusters, and imaged the remnants of stellar explosions.",
         stats: [
             { section: 'Physical', rows: [
                 { label: 'Operator',        value: 'NASA (Smithsonian CfA operations)' },
@@ -2147,7 +2147,7 @@ export const OBJECTS = [
         operator: 'NASA / JPL',
         currentStatus: 'active',
         altitude: 'Interstellar space, ~160+ AU from Sun',
-        description: "Voyager 1 is the farthest human-made object from Earth and the first spacecraft to enter interstellar space, crossing the heliopause in August 2012. Launched to study the outer planets, it returned stunning images of Jupiter's volcanic moon Io and Saturn's moon Titan. Its Golden Record — a gold-plated copper disk carrying sounds and images of Earth — is humanity's greeting to any civilization that might find it.",
+        description: "Voyager 1 is the farthest human-made object from Earth and the first spacecraft to enter interstellar space, crossing the heliopause in August 2012. Launched to study the outer planets, it returned images of Jupiter's volcanic moon Io and Saturn's moon Titan. Its Golden Record — a gold-plated copper disk carrying sounds and images of Earth — is humanity's greeting to any civilization that might find it.",
         stats: [
             { section: 'Physical', rows: [
                 { label: 'Operator',       value: 'NASA / Jet Propulsion Laboratory' },

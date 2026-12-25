@@ -93,10 +93,10 @@ describe('ExoticPage', () => {
         for (const name of ['The whole spiral', 'Engine room', 'Pull back']) expect(screen.getByRole('button', { name })).toBeInTheDocument();
         const mid = screen.getByRole('button', { name: 'Mid-infrared' }), keck = screen.getByRole('button', { name: 'Keck, 2.2 µm' });
         expect(mid).toHaveAttribute('aria-pressed', 'true');
-        expect(screen.getByText(/A model’s prediction, not a photograph/)).toBeInTheDocument();
+        expect(screen.getByText(/A model’s prediction: no telescope has pictured/)).toBeInTheDocument();
         fireEvent.click(keck);
         expect(keck).toHaveAttribute('aria-pressed', 'true');
-        expect(screen.queryByText(/A model’s prediction, not a photograph/)).not.toBeInTheDocument();
+        expect(screen.queryByText(/A model’s prediction: no telescope has pictured/)).not.toBeInTheDocument();
         // The shots that need one or the other bring it with them.
         fireEvent.click(screen.getByRole('button', { name: 'The whole spiral' }));
         expect(mid).toHaveAttribute('aria-pressed', 'true');

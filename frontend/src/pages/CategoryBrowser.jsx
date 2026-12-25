@@ -691,7 +691,6 @@ const CategoryBrowser = () => {
                                 onClick={() => setAutoRotate(v => !v)}
                                 aria-pressed={!autoRotate}
                                 aria-label={t(autoRotate ? 'scene.driftingAria' : 'scene.heldStillAria')}
-                                title={t(autoRotate ? 'scene.driftingTitle' : 'scene.heldStillTitle')}
                                 inert={(!!id || pageScrolled) || undefined}
                                 data-on={!autoRotate}
                                 className="chip focus-ring"
@@ -1310,12 +1309,14 @@ const CategoryBrowser = () => {
                                     {t('catalog.count', { count: objects.length })}
                                 </span>
                             </div>
-                            <p style={{
-                                fontSize: 'var(--fs-sm)', color: 'var(--text-tertiary)',
-                                margin: '5px 0 0',
-                            }}>
-                                {currentCategory.description}
-                            </p>
+                            {currentCategory.description && (
+                                <p style={{
+                                    fontSize: 'var(--fs-sm)', color: 'var(--text-tertiary)',
+                                    margin: '5px 0 0',
+                                }}>
+                                    {currentCategory.description}
+                                </p>
+                            )}
                         </div>
                         <SortDropdown value={sortBy} onChange={setSortBy} />
                     </div>

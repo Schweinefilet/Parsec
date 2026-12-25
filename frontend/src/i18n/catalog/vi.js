@@ -37,17 +37,18 @@ export const vi = {
     // isolation.
 
     categories: {
-        stars:               { label: 'Sao',                        description: 'Các thiên thể sao' },
-        planets:             { label: 'Hành tinh',                  description: 'Các hành tinh của Hệ Mặt Trời' },
+        stars:               { label: 'Sao' },
+        planets:             { label: 'Hành tinh' },
         'dwarf-planets':     { label: 'Hành tinh lùn',              description: 'Sao Diêm Vương và những thế giới tương tự' },
-        moons:               { label: 'Vệ tinh',                    description: 'Các vệ tinh tự nhiên' },
+        moons:               { label: 'Vệ tinh' },
         exoplanets:          { label: 'Ngoại hành tinh',            description: 'Các hành tinh ngoài Hệ Mặt Trời' },
         'deep-sky':          { label: 'Bầu trời sâu',               description: 'Thiên hà, tinh vân và cụm sao' },
-        neos:                { label: 'Thiên thể gần Trái Đất',     description: 'Các thiên thể bay gần Trái Đất' },
-        asteroid:            { label: 'Tiểu hành tinh',             description: 'Vành đai chính và những tiểu hành tinh nổi bật' },
-        comet:               { label: 'Sao chổi',                   description: 'Sao chổi tuần hoàn và nổi bật' },
-        'space-stations':    { label: 'Trạm vũ trụ',                description: 'Tiền đồn có người ở trên quỹ đạo' },
-        'space-telescopes':  { label: 'Kính thiên văn',             description: 'Các đài quan sát trên quỹ đạo' },
+        // Empty, not missing: a missing one falls back to the English.
+        neos:                { label: 'Thiên thể gần Trái Đất',     description: '' },
+        asteroid:            { label: 'Tiểu hành tinh' },
+        comet:               { label: 'Sao chổi' },
+        'space-stations':    { label: 'Trạm vũ trụ' },
+        'space-telescopes':  { label: 'Kính thiên văn' },
         'deep-space-probes': { label: 'Tàu thăm dò không gian sâu', description: 'Giữa các hành tinh và xa hơn nữa' },
         historical:          { label: 'Lịch sử',                    description: 'Những tàu vũ trụ tiên phong' },
     },
@@ -806,10 +807,10 @@ export const vi = {
     objects: {
         sun: {
             name: 'Mặt Trời',
-            description: 'Mặt Trời là ngôi sao ở trung tâm Hệ Mặt Trời và là nguồn của gần như'
-                + ' toàn bộ năng lượng chi phối sự sống và thời tiết trên Trái Đất. Lực hấp dẫn'
-                + ' của nó giữ các hành tinh trên quỹ đạo, còn phản ứng nhiệt hạch trong lõi cung'
-                + ' cấp ánh sáng và nhiệt cho mọi thế giới trong hệ.',
+            description: 'Mặt Trời là ngôi sao ở trung tâm Hệ Mặt Trời và là nguồn của gần như toàn bộ'
+                + ' năng lượng chi phối sự sống và thời tiết trên Trái Đất. Lực hấp dẫn của nó'
+                + ' giữ các hành tinh trên quỹ đạo, còn phản ứng nhiệt hạch trong lõi tạo ra ánh'
+                + ' sáng và nhiệt.',
         },
         mercury: {
             name: 'Sao Thủy',
@@ -826,10 +827,9 @@ export const vi = {
         },
         earth: {
             name: 'Trái Đất',
-            description: 'Hành tinh của chúng ta, và là thiên thể duy nhất trong vũ trụ được biết'
-                + ' chắc chắn có sự sống. Đại dương nước lỏng, từ trường bảo vệ và bầu khí quyển'
-                + ' nitơ–oxy của Trái Đất tạo nên một môi trường sống chưa từng thấy ở nơi nào'
-                + ' khác.',
+            description: 'Thiên thể duy nhất trong vũ trụ được biết chắc chắn có sự sống. Đại dương'
+                + ' nước lỏng, từ trường bảo vệ và bầu khí quyển nitơ–oxy khiến Trái Đất có thể'
+                + ' nuôi dưỡng sự sống.',
         },
         mars: {
             name: 'Sao Hỏa',
@@ -839,15 +839,15 @@ export const vi = {
         },
         jupiter: {
             name: 'Sao Mộc',
-            description: 'Hành tinh lớn nhất, có khối lượng hơn gấp đôi tất cả các hành tinh khác'
-                + ' cộng lại. Vết Đỏ Lớn là một cơn bão đã kéo dài hàng thế kỷ và lớn hơn Trái'
-                + ' Đất, còn từ trường khổng lồ của Sao Mộc tạo ra những cực quang ngoạn mục.',
+            description: 'Hành tinh lớn nhất, có khối lượng hơn gấp đôi tất cả các hành tinh khác cộng'
+                + ' lại. Vết Đỏ Lớn là một cơn bão đã kéo dài hàng thế kỷ và lớn hơn Trái Đất,'
+                + ' còn từ trường khổng lồ của Sao Mộc tạo ra cực quang.',
         },
         saturn: {
             name: 'Sao Thổ',
-            description: 'Hệ vành đai nổi tiếng của Sao Thổ trải rộng 282.000 km nhưng chỉ dày'
-                + ' 10–100 m, gồm băng và đá. Sao Thổ là hành tinh có mật độ thấp nhất, đến mức'
-                + ' nó sẽ nổi trên nước nếu có một đại dương đủ lớn.',
+            description: 'Hệ vành đai của Sao Thổ trải rộng 282.000 km nhưng chỉ dày 10–100 m, gồm'
+                + ' băng và đá. Sao Thổ là hành tinh có mật độ thấp nhất, đến mức nó sẽ nổi trên'
+                + ' nước nếu có một đại dương đủ lớn.',
         },
         uranus: {
             name: 'Sao Thiên Vương',
@@ -972,9 +972,9 @@ export const vi = {
         },
         tethys: {
             name: 'Tethys',
-            description: 'Tethys là một trong những vệ tinh băng lớn của Sao Thổ, nổi bật với hai'
-                + ' đặc điểm địa chất: hố va chạm khổng lồ Odysseus, và hẻm Ithaca Chasma, một hệ'
-                + ' thung lũng kéo dài ba phần tư chu vi vệ tinh.',
+            description: 'Tethys là một trong những vệ tinh băng lớn của Sao Thổ, có hố va chạm khổng'
+                + ' lồ Odysseus và hẻm Ithaca Chasma, một hệ thung lũng kéo dài ba phần tư chu'
+                + ' vi vệ tinh.',
         },
         dione: {
             name: 'Dione',
@@ -992,10 +992,8 @@ export const vi = {
         },
         iapetus: {
             name: 'Iapetus',
-            description: 'Iapetus là một trong những vệ tinh gây tò mò nhất Hệ Mặt Trời, với một'
-                + ' bán cầu đen như than và bán cầu kia sáng như tuyết. Vẻ ngoài hai màu này đã'
-                + ' khiến các nhà thiên văn bối rối hàng thế kỷ, và nguyên nhân là bụi tối tích tụ'
-                + ' trên mặt dẫn đầu.',
+            description: 'Iapetus có một bán cầu đen như than và bán cầu kia sáng như tuyết, do bụi'
+                + ' tối tích tụ trên mặt dẫn đầu.',
         },
         miranda: {
             name: 'Miranda',
@@ -1013,10 +1011,9 @@ export const vi = {
         },
         umbriel: {
             name: 'Umbriel',
-            description: 'Umbriel là vệ tinh chính tối nhất của Sao Thiên Vương, với bề mặt cổ đều'
-                + ' đặn và dày đặc hố va chạm, gợi ý ít hoạt động địa chất kể từ khi hình thành.'
-                + ' Một vòng sáng bí ẩn bên trong hố Wunda tại xích đạo của nó vẫn chưa được giải'
-                + ' thích.',
+            description: 'Umbriel là vệ tinh chính tối nhất của Sao Thiên Vương, với bề mặt cổ đều đặn'
+                + ' và dày đặc hố va chạm, gợi ý ít hoạt động địa chất kể từ khi hình thành. Một'
+                + ' vòng sáng bên trong hố Wunda tại xích đạo của nó vẫn chưa được giải thích.',
         },
         titania: {
             name: 'Titania',
@@ -1061,9 +1058,8 @@ export const vi = {
         '51-peg-b': {
             name: '51 Pegasi b',
             description: 'Ngoại hành tinh đầu tiên được xác nhận quanh một ngôi sao giống Mặt Trời,'
-                + ' phát hiện năm 1995 — một cột mốc của thiên văn học. Nó là một "Sao Mộc nóng"'
-                + ' quay gần sao chủ gấp trăm lần khoảng cách Sao Mộc–Mặt Trời, nên nhiệt độ bề'
-                + ' mặt đạt khoảng 1.200 °C.',
+                + ' phát hiện năm 1995. Nó là một "Sao Mộc nóng" quay gần sao chủ gấp trăm lần'
+                + ' khoảng cách Sao Mộc–Mặt Trời, nên nhiệt độ bề mặt đạt khoảng 1.200 °C.',
         },
         'trappist-1e': {
             name: 'TRAPPIST-1e',
@@ -1120,9 +1116,8 @@ export const vi = {
         'pillars-of-creation': {
             name: 'Cột Sáng Tạo',
             description: 'Những cột khí bụi giống vòi voi bên trong Tinh vân Đại Bàng, nơi các ngôi'
-                + ' sao mới đang hình thành. Đây là một trong những bức ảnh nổi tiếng nhất của'
-                + ' Hubble (1995). Ảnh của James Webb năm 2022 đã hé lộ những ngôi sao trẻ ẩn bên'
-                + ' trong chưa từng thấy trước đó.',
+                + ' sao mới đang hình thành. Hubble chụp chúng năm 1995; ảnh của James Webb năm'
+                + ' 2022 đã hé lộ những ngôi sao trẻ ẩn bên trong chưa từng thấy trước đó.',
         },
         'whirlpool-galaxy': {
             name: 'Thiên hà Xoáy Nước',
@@ -1173,10 +1168,9 @@ export const vi = {
         },
         '2023-bu': {
             name: '2023 BU',
-            description: 'Một tiểu hành tinh nhỏ đã bay qua chỉ cách bề mặt Trái Đất 3.600 km vào'
-                + ' ngày 26 tháng 1 năm 2023 — tức là bên trong quỹ đạo các vệ tinh địa tĩnh, và'
-                + ' là một trong những lần bay ngang gần nhất từng được ghi nhận. Nó đi qua an'
-                + ' toàn, không xảy ra sự cố.',
+            description: 'Một tiểu hành tinh nhỏ đã bay qua chỉ cách bề mặt Trái Đất 3.600 km vào ngày'
+                + ' 26 tháng 1 năm 2023 — tức là bên trong quỹ đạo các vệ tinh địa tĩnh, và là'
+                + ' một trong những lần bay ngang gần nhất từng được ghi nhận.',
         },
         vesta: {
             name: 'Vesta',
@@ -1188,11 +1182,11 @@ export const vi = {
         },
         pallas: {
             name: 'Pallas',
-            description: 'Pallas là tiểu hành tinh lớn thứ ba của vành đai chính, nổi bật với độ'
-                + ' nghiêng quỹ đạo cao bất thường, khoảng 35° — thuộc hàng cao nhất trong các tiểu'
-                + ' hành tinh lớn của vành đai. Thành phần bề mặt chứa cacbon nguyên thủy của nó'
-                + ' gợi ý nó là tàn dư từ Hệ Mặt Trời sơ khai. Ảnh chụp gần đây của Kính Thiên văn'
-                + ' Rất Lớn (VLT) cho thấy một bề mặt lồi lõm dữ dội.',
+            description: 'Pallas là tiểu hành tinh lớn thứ ba của vành đai chính, với độ nghiêng quỹ'
+                + ' đạo khoảng 35°, thuộc hàng cao nhất trong các tiểu hành tinh lớn của vành'
+                + ' đai. Thành phần bề mặt chứa cacbon nguyên thủy của nó gợi ý nó là tàn dư từ'
+                + ' Hệ Mặt Trời sơ khai. Ảnh chụp của Kính Thiên văn Rất Lớn (VLT) cho thấy bề'
+                + ' mặt dày đặc hố va chạm.',
         },
         halley: {
             name: 'Sao chổi Halley',
@@ -1232,12 +1226,10 @@ export const vi = {
         },
         hubble: {
             name: 'Kính viễn vọng không gian Hubble',
-            description: 'Kính viễn vọng không gian Hubble đã thay đổi sâu sắc hiểu biết của chúng'
-                + ' ta về vũ trụ kể từ khi phóng năm 1990. Được các phi hành đoàn tàu con thoi bảo'
-                + ' dưỡng năm lần, Hubble đã đo tốc độ giãn nở của vũ trụ, xác nhận sự tồn tại của'
-                + ' các hố đen siêu khối lượng trong phần lớn các thiên hà lớn, hé lộ những cảnh'
-                + ' tượng sâu về hàng nghìn thiên hà trên những mảnh trời nhỏ, và tạo ra một số bức'
-                + ' ảnh khoa học nổi tiếng nhất lịch sử.',
+            description: 'Được phóng năm 1990 và được các phi hành đoàn tàu con thoi bảo dưỡng năm'
+                + ' lần, Hubble đã đo tốc độ giãn nở của vũ trụ, xác nhận sự tồn tại của các hố'
+                + ' đen siêu khối lượng trong phần lớn các thiên hà lớn, và hé lộ hàng nghìn'
+                + ' thiên hà trên những mảnh trời nhỏ.',
         },
         jwst: {
             name: 'Kính viễn vọng không gian James Webb',
@@ -1250,21 +1242,21 @@ export const vi = {
         },
         chandra: {
             name: 'Đài quan sát tia X Chandra',
-            description: 'Chandra là đài quan sát tia X hàng đầu của NASA, nghiên cứu một số hiện'
-                + ' tượng dữ dội và giàu năng lượng nhất vũ trụ: hố đen, sao neutron, siêu tân tinh'
-                + ' và cụm thiên hà. Quỹ đạo rất dẹt của nó đưa nó đi được một phần ba quãng đường'
-                + ' tới Mặt Trăng, giữ nó ở phía trên các vành đai bức xạ quanh Trái Đất trong tới'
-                + ' 55 giờ mỗi vòng. Chandra đã phát hiện các luồng tia X từ chuẩn tinh, đo phân bố'
-                + ' vật chất tối trong các cụm, và chụp ảnh tàn dư các vụ nổ sao.',
+            description: 'Chandra là đài quan sát tia X của NASA, nghiên cứu hố đen, sao neutron, siêu'
+                + ' tân tinh và cụm thiên hà. Quỹ đạo rất dẹt của nó đưa nó đi được một phần ba'
+                + ' quãng đường tới Mặt Trăng, giữ nó ở phía trên các vành đai bức xạ quanh Trái'
+                + ' Đất trong tới 55 giờ mỗi vòng. Chandra đã phát hiện các luồng tia X từ chuẩn'
+                + ' tinh, đo phân bố vật chất tối trong các cụm, và chụp ảnh tàn dư các vụ nổ'
+                + ' sao.',
         },
         voyager1: {
             name: 'Voyager 1',
-            description: 'Voyager 1 là vật thể nhân tạo xa Trái Đất nhất, và là tàu đầu tiên tiến'
-                + ' vào không gian liên sao, vượt qua nhật mãn vào tháng 8 năm 2012. Được phóng để'
-                + ' nghiên cứu các hành tinh ngoài, nó gửi về những hình ảnh ấn tượng về vệ tinh'
-                + ' núi lửa Io của Sao Mộc và vệ tinh Titan của Sao Thổ. Đĩa Vàng của nó — một đĩa'
-                + ' đồng mạ vàng mang âm thanh và hình ảnh của Trái Đất — là lời chào của loài'
-                + ' người tới bất kỳ nền văn minh nào có thể tìm thấy nó.',
+            description: 'Voyager 1 là vật thể nhân tạo xa Trái Đất nhất, và là tàu đầu tiên tiến vào'
+                + ' không gian liên sao, vượt qua nhật mãn vào tháng 8 năm 2012. Được phóng để'
+                + ' nghiên cứu các hành tinh ngoài, nó gửi về những hình ảnh về vệ tinh núi lửa'
+                + ' Io của Sao Mộc và vệ tinh Titan của Sao Thổ. Đĩa Vàng của nó — một đĩa đồng'
+                + ' mạ vàng mang âm thanh và hình ảnh của Trái Đất — là lời chào của loài người'
+                + ' tới bất kỳ nền văn minh nào có thể tìm thấy nó.',
         },
         voyager2: {
             name: 'Voyager 2',

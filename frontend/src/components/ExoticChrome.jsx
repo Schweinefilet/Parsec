@@ -50,7 +50,7 @@ const QUALITY_KEYS = {
 let phoneAccepted = false;
 
 /** The phone warning, shown instead of the page (its children) until accepted. */
-export function PhoneGate({ body, children }) {
+export function PhoneGate({ children }) {
     const { t } = useI18n();
     const goBack = useGoBack();
     const isMobile = useIsMobile();
@@ -63,7 +63,7 @@ export function PhoneGate({ body, children }) {
     return (
         <ExoticFrame>
             <SceneBack onClick={goBack} />
-            <SceneDialog icon={Monitor} title={t('gargantua.desktopTitle')} body={body}>
+            <SceneDialog icon={Monitor} title={t('gargantua.desktopTitle')} body={t('gargantua.desktopBody')}>
                 <div className="dialog-actions">
                     <button className="action-btn focus-ring" onClick={accept}>
                         {t('gargantua.runAnyway')}

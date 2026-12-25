@@ -16,6 +16,28 @@ Every release is a commit titled with its version. The version in
 
 ---
 
+## 6.1.2
+
+**The filler is gone from the site's text.** Lines that said what a visitor
+could already see, explained how the page works, or repeated the label beside
+them are deleted, in English, Vietnamese and Arabic. The worst sat under the
+live feed's play button: "Loads from YouTube when you press it, not before".
+
+*Deleted:* that line, the feed's second heading and its asides about why other
+satellites have no video; the browser tooltips on the header icons and the
+drift button, which repeated the label already showing; the paused-drift note;
+the tracker's prompt beside "Use my location"; seven category subtitles
+("Moons: Natural Satellites"). The two phone warnings on the exotic pages are
+now one.
+
+*Shortened:* the opening tagline, the scale footnotes, the error card, the
+location and AR prompts (which still say nothing leaves the device), the
+tracker's sources, and fourteen object descriptions, which lose adjectives and
+no facts. Aria-labels, credits, physics notes and statements of what is
+modelled stay, apart from the wordiest.
+
+---
+
 ## 6.1.1
 
 **WR 104 lets you zoom in twenty-five times closer.** The wheel used to stop

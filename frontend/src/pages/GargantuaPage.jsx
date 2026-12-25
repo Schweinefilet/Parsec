@@ -100,7 +100,7 @@ const GargantuaPage = () => {
     ] : null;
 
     return (
-        <PhoneGate body={t('gargantua.desktopBody')}>
+        <PhoneGate>
             <ExoticFrame>
                 {!failure && (
                     <Gargantua3D

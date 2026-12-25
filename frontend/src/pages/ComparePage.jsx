@@ -286,9 +286,6 @@ const ComparePage = () => {
                             })}
                         </p>
                     )}
-                    <p style={{ margin: 'var(--s-3) 0 0', textAlign: 'center', fontSize: 'var(--fs-tiny)', color: 'var(--text-tertiary)' }}>
-                        {t('compare.note')}
-                    </p>
                 </div>
 
                 {/* ── The numbers ──
