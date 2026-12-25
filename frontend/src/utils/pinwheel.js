@@ -211,6 +211,39 @@ export function bowAt(rho, { nose, curve }, theta) {
     return -nose - curve + Math.hypot(curve, rho / Math.tan(theta));
 }
 
+/** The O/B star's radius in AU (about eleven suns). Its look, not a measurement. */
+export const OB_RADIUS = 0.05;
+/** No nearer the Wolf–Rayet star than this, in AU: inside it is only glare. */
+export const WR_KEEP_OUT = 0.4;
+
+/**
+ * Where the camera looks from `dist` AU: the middle of the orbit from far off, and
+ * the O/B star, with the shock round it, by the time that fills the frame.
+ */
+export function closeAim(dist, starB) {
+    const x = Math.min(Math.max(Math.log(6.5 / dist) / Math.log(6.5 / 1.8), 0), 1);
+    const k = x * x * (3 - 2 * x);
+    return starB.map((v) => v * k);
+}
+
+/** `pos`, moved straight out from the Wolf–Rayet star if it is too near it. */
+export function keepOffStar(pos, starA, min = WR_KEEP_OUT) {
+    const d = pos.map((v, i) => v - starA[i]);
+    const r = Math.hypot(...d);
+    if (r >= min) return pos;
+    return r < 1e-6 ? [pos[0], pos[1], pos[2] + min] : starA.map((v, i) => v + (d[i] * min) / r);
+}
+
+/**
+ * Real seconds an orbit takes, seen from `dist` AU: 20 for the whole spiral, 80
+ * among the stars, and nearer than that slower still, so that the wind takes about
+ * as long to cross the frame.
+ */
+export function orbitSeconds(dist) {
+    const out = Math.min(Math.max(Math.log(dist / 20) / Math.log(60), 0), 1);
+    return 80 * Math.pow(20 / 80, out) * Math.pow(Math.max(5 / dist, 1), 0.9);
+}
+
 /** Real seconds the pull-back takes, and the distances it runs between. */
 export const PULL_BACK = { seconds: 15, from: 7, to: 4300 };
 

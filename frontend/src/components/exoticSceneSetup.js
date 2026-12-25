@@ -17,6 +17,7 @@ import { HL_TAU, GAPS, PLANETS, planetPosition, gasAspect } from '../utils/proto
 import {
     WR104, CLUMP_PERIODS, SHELL_WIDTH, DUST_OPACITY, outflowAuPerDay, armSpacing, dustOnset, shockHalfAngle, shockBow,
     coneTrail, starPositions, dustTemperature, kBandPlanck, midInfrared, marchDust,
+    closeAim, keepOffStar, orbitSeconds,
 } from '../utils/pinwheel';
 import {
     RING, SHELL, HALO, ARCSEC_KAU, paletteColours,
@@ -275,9 +276,6 @@ function hlTau() {
     return { uniforms, update };
 }
 
-// Real seconds an orbit takes, close in among the stars and out where the
-// whole spiral shows: in close, at the far pace, the winds would only flicker.
-const WR104_ORBIT_SECONDS = { near: 80, far: 20 };
 // A weak O/B wind: about the cone the images suggest (Tuthill et al. 2008).
 const WR104_ETA = 0.01;
 // Inside this many AU the camera is in the engine room, and the winds, the
@@ -345,12 +343,10 @@ function wr104() {
     let eta = WR104_ETA;
     let keck = null;
     const update = ({ dt, s, u, cam }) => {
-        const out = Math.min(Math.max(Math.log(Math.abs(cam.dist) / 20) / Math.log(60), 0), 1);
-        const pace = Math.exp(Math.log(WR104_ORBIT_SECONDS.near) * (1 - out) + Math.log(WR104_ORBIT_SECONDS.far) * out);
         // The spiral repeats every orbit and its clumps every CLUMP_PERIODS, so
         // the clock wraps: small numbers for the GPU's floats. (uDays − r/v
         // going negative is fine.)
-        days = (days + (dt * P) / pace) % (P * CLUMP_PERIODS);
+        days = (days + (dt * P) / orbitSeconds(Math.abs(cam.dist))) % (P * CLUMP_PERIODS);
         u.uTime.value += dt;
         u.uDays.value = days;
         theta = damp(theta, shockHalfAngle(s.eta), 3, dt);
@@ -370,6 +366,7 @@ function wr104() {
         u.uEngine.value = x * x * (3 - 2 * x);
         return {
             spacing: armSpacing(), cone: (2 * theta * 180) / Math.PI, day: days % P, period: P,
+            look: closeAim(Math.abs(cam.dist), b), keepOff: (pos) => keepOffStar(pos, a),
             au: Math.abs(cam.dist), turns: (rMax - dustOnset()) / armSpacing(),
         };
     };
