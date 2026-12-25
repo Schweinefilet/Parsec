@@ -79,6 +79,9 @@ Three.js camera state and lets the exit animation play. Keep it that way.
    every commit.
 5. `git push origin main` — commits go straight to `main`, which deploys.
 
+Added an object, tab or exotic scene? Run `node scripts/build-sitemap.mjs` from
+`frontend/`; a test fails until `public/sitemap.xml` matches.
+
 When bumping `package.json`, change only the version line — don't let a
 formatter reflow the file (it uses 4-space indent).
 

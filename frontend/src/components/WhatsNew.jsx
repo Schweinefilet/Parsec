@@ -2,6 +2,8 @@ import { useEffect } from 'react';
 import { X } from 'lucide-react';
 import { WHATS_NEW } from '../data/whatsNew';
 import { useI18n } from '../i18n';
+import { useEscape } from '../hooks/useEscape';
+import { useDialogFocus } from '../hooks/useDialogFocus';
 
 /**
  * The "what's new" panel behind the version number in the header — a curated,
@@ -13,15 +15,12 @@ const WhatsNew = ({ open, onClose, currentVersion }) => {
 
     useEffect(() => {
         if (!open) return undefined;
-        const onKey = (e) => { if (e.key === 'Escape') onClose(); };
-        document.addEventListener('keydown', onKey);
         const prev = document.body.style.overflow;
         document.body.style.overflow = 'hidden';
-        return () => {
-            document.removeEventListener('keydown', onKey);
-            document.body.style.overflow = prev;
-        };
-    }, [open, onClose]);
+        return () => { document.body.style.overflow = prev; };
+    }, [open]);
+    useEscape(open, onClose);
+    const boxRef = useDialogFocus(open);
 
     if (!open) return null;
 
@@ -41,6 +40,8 @@ const WhatsNew = ({ open, onClose, currentVersion }) => {
             }}
         >
             <div
+                ref={boxRef}
+                tabIndex={-1}
                 className="glass animate-fade-in"
                 onClick={(e) => e.stopPropagation()}
                 style={{
@@ -69,7 +70,7 @@ const WhatsNew = ({ open, onClose, currentVersion }) => {
                     </button>
                 </div>
 
-                <div style={{ overflowY: 'auto', overscrollBehavior: 'contain', padding: '2px var(--s-5) var(--s-5)' }}>
+                <div tabIndex={0} className="focus-ring" style={{ overflowY: 'auto', overscrollBehavior: 'contain', padding: '2px var(--s-5) var(--s-5)' }}>
                     {WHATS_NEW.map((rel, ri) => (
                         <section
                             key={rel.version}

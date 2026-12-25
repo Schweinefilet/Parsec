@@ -47,7 +47,7 @@ export const vi = {
         compare: 'So sánh hai thiên thể',
         compareTitle: 'So sánh hai thiên thể theo kích thước tương đối thực',
         exotic: 'Vật thể kỳ lạ',
-        exoticTitle: 'Gargantua, lỗ sâu, hố đen hợp nhất, một ngôi sao bị xé toạc cùng ba tinh vân và đĩa',
+        exoticTitle: 'Gargantua, lỗ sâu, hố đen hợp nhất, một ngôi sao bị xé toạc và WR 104',
         search: 'Tìm thiên thể',
         searchClose: 'Đóng tìm kiếm',
         searchShortcut: 'Tìm kiếm (⌘K)',
@@ -114,6 +114,12 @@ export const vi = {
         hintTools: 'Cài đặt hấp dẫn, trôi và tỷ lệ',
         hintDismiss: 'Bỏ qua gợi ý',
         tagline: 'Bản đồ 3D trực tiếp của hệ Mặt Trời — mọi hành tinh ở đúng vị trí thật của nó, ngay lúc này',
+    },
+
+    object: {
+        notFoundTitle: 'Không có thiên thể này',
+        notFoundBody: 'Trong danh mục không có gì tên là “{id}”. Có thể tên được viết khác: ô tìm kiếm ở phía trên biết mọi tên gọi.',
+        notFoundAction: 'Xem Hệ Mặt Trời',
     },
 
     catalog: {
@@ -251,6 +257,7 @@ export const vi = {
         following: 'Đang theo dõi {name}',
         freeLook: 'Nhìn tự do',
         orbitCaption: 'Quỹ đạo hiển thị cho {name}, một vòng · Kéo để xoay · Cuộn để phóng to',
+        orbitCaptionTouch: 'Quỹ đạo hiển thị cho {name}, một vòng · Kéo để xoay · Chụm để phóng to',
         latitude: 'Vĩ độ',
         longitude: 'Kinh độ',
         nearestCountry: 'Quốc gia gần nhất',
@@ -305,6 +312,14 @@ export const vi = {
 
 
     nightSky: {
+        pickCity: 'Hoặc chọn một thành phố',
+        changeLocation: 'Đổi vị trí',
+        camDenied: 'Quyền dùng máy ảnh đã bị từ chối',
+        camMissing: 'Không tìm thấy máy ảnh',
+        camBusy: 'Máy ảnh đang được ứng dụng khác sử dụng',
+        camFailed: 'Không dùng được máy ảnh',
+        camUnsupported: 'Trình duyệt này không dùng được máy ảnh',
+        motionDenied: 'Quyền truy cập chuyển động và hướng đã bị từ chối',
         title: 'Bầu Trời Đêm',
         askTitle: 'Xem bầu trời đêm thực của bạn',
         askBody: 'Các ngôi sao và chòm sao thực, định hướng theo nơi bạn đang đứng.'

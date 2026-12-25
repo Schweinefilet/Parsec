@@ -17,27 +17,31 @@ function enqueueNeo(fn) {
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-// Static fallbacks shown when APIs are unreachable or rate-limited
-const FALLBACKS = {
-    iss_lat:   { value: '51.6°', suffixKey: 'sky.north' },
-    iss_lon:   { value: '0.0°',  suffixKey: 'sky.east' },
-    neo_week:  '~25',
-};
+// Nothing here is shown until it has been measured. The strip says "live", and
+// it used to open on made-up figures (a latitude, "~25 objects") and carry a
+// solar wind of "~450 km/s" that no request ever replaced.
+const ISS_CELLS = ['iss_lat', 'iss_lon', 'iss_alt', 'iss_speed'];
+const SOLAR_WIND_URL = 'https://services.swpc.noaa.gov/products/summary/solar-wind-speed.json';
+// How long a reading may stand after its source has stopped answering. The
+// station moves 4 degrees a minute; the solar wind changes over hours.
+const ISS_STALE_MS  = 60_000;
+const WIND_STALE_MS = 30 * 60_000;
 
 // Labels and units are keys; the value is a measurement, and a measurement is
 // the same in every language. `valueKey` is for the two cells whose value is a
-// word rather than a number — the moon phase, and "Unavailable".
+// word rather than a number — the moon phase, and "Unavailable". A cell with
+// neither is still waiting for its first reading.
 // `suffixKey` is the hemisphere letter, which is a word in every language and
 // happens to be one character in this one: N and W are not universal, and an
 // Arabic reader gets ش and غ.
 const INITIAL_CELLS = [
-    { key: 'iss_lat',    label: 'ticker.issLat',     ...FALLBACKS.iss_lat },
-    { key: 'iss_lon',    label: 'ticker.issLon',     ...FALLBACKS.iss_lon },
-    { key: 'iss_alt',    label: 'ticker.issAlt',     value: '~408', unit: 'ticker.km' },
-    { key: 'iss_speed',  label: 'ticker.issSpeed',   value: '7.66', unit: 'ticker.kmPerSec' },
-    { key: 'neo_week',   label: 'ticker.neoWeek',    value: FALLBACKS.neo_week, unit: 'ticker.objects' },
+    { key: 'iss_lat',    label: 'ticker.issLat' },
+    { key: 'iss_lon',    label: 'ticker.issLon' },
+    { key: 'iss_alt',    label: 'ticker.issAlt',     unit: 'ticker.km' },
+    { key: 'iss_speed',  label: 'ticker.issSpeed',   unit: 'ticker.kmPerSec' },
+    { key: 'neo_week',   label: 'ticker.neoWeek',    unit: 'ticker.objects' },
     { key: 'moon_phase', label: 'ticker.moon',       valueKey: moonPhaseKey(moonPhaseDays()) },
-    { key: 'sol_wind',   label: 'ticker.solarWind',  value: '~450', unit: 'ticker.kmPerSec' },
+    { key: 'sol_wind',   label: 'ticker.solarWind',  unit: 'ticker.kmPerSec' },
 ];
 
 function todayISO()     { return new Date().toISOString().slice(0, 10); }
@@ -112,6 +116,27 @@ export function useSpaceStrip() {
                 : c)
         );
 
+    const markUnavailable = (keys) => setCells(prev => prev.map(c => (keys.includes(c.key)
+        ? { ...c, value: undefined, suffixKey: undefined, valueKey: 'ticker.unavailable' } : c)));
+
+    const lastIss  = useRef(0);
+    const lastWind = useRef(0);
+
+    const fetchWind = async (signal) => {
+        try {
+            const d = await fetchJSON(SOLAR_WIND_URL, signal);
+            if (!mountedRef.current) return;
+            const speed = Number((Array.isArray(d) ? d[0] : d)?.proton_speed);
+            if (!Number.isFinite(speed) || speed <= 0) throw new Error('no speed in the reply');
+            lastWind.current = Date.now();
+            updateCell('sol_wind', speed.toFixed(0), 'ticker.kmPerSec');
+        } catch (err) {
+            if (signal.aborted || !mountedRef.current) return;
+            console.warn('[SpaceStrip] solar wind fetch failed:', err.message);
+            if (Date.now() - lastWind.current > WIND_STALE_MS) markUnavailable(['sol_wind']);
+        }
+    };
+
     const fetchIss = async (signal) => {
         // wheretheiss.at serves CORS headers and returns altitude/velocity too,
         // so the strip's ISS cells all come from one request.
@@ -120,6 +145,7 @@ export function useSpaceStrip() {
             if (!mountedRef.current) return;
             const lat = Number(d.latitude);
             const lon = Number(d.longitude);
+            lastIss.current = Date.now();
             if (Number.isFinite(lat) && Number.isFinite(lon)) {
                 updateCell('iss_lat', `${Math.abs(lat).toFixed(1)}°`, undefined,
                     lat >= 0 ? 'sky.north' : 'sky.south');
@@ -134,8 +160,9 @@ export function useSpaceStrip() {
                 updateCell('iss_speed', (Number(d.velocity) / 3600).toFixed(2), 'ticker.kmPerSec');
             }
         } catch (err) {
-            if (err.name === 'AbortError') return;
+            if (signal.aborted || !mountedRef.current) return;
             console.warn('[SpaceStrip] ISS fetch failed:', err.message);
+            if (Date.now() - lastIss.current > ISS_STALE_MS) markUnavailable(ISS_CELLS);
         }
     };
 
@@ -156,11 +183,7 @@ export function useSpaceStrip() {
             } catch (err) {
                 if (err.name === 'AbortError') return;
                 console.warn('[SpaceStrip] NEO fetch failed after retries:', err.message);
-                if (mountedRef.current) {
-                    setCells(prev => prev.map(c => c.key === 'neo_week'
-                        ? { ...c, value: undefined, valueKey: 'ticker.unavailable', unit: undefined }
-                        : c));
-                }
+                if (mountedRef.current) markUnavailable(['neo_week']);
             }
         });
     };
@@ -173,10 +196,12 @@ export function useSpaceStrip() {
         const issController = new AbortController();
 
         fetchIss(issController.signal);
+        fetchWind(issController.signal);
         fetchNeos();
         updateMoon();
 
         const issInterval  = setInterval(() => fetchIss(issController.signal), 10_000);
+        const windInterval = setInterval(() => fetchWind(issController.signal), 300_000);
         const neoInterval  = setInterval(fetchNeos,   600_000);
         const moonInterval = setInterval(updateMoon,  600_000);
 
@@ -185,6 +210,7 @@ export function useSpaceStrip() {
             issController.abort('component unmounted');
             neoAbortRef.current?.abort('component unmounted');
             clearInterval(issInterval);
+            clearInterval(windInterval);
             clearInterval(neoInterval);
             clearInterval(moonInterval);
         };

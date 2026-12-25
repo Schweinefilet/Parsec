@@ -265,10 +265,11 @@ function release(ev) {
             // over the lattice's own spacing across (∝ bMax). Streams like
             // this one fragment under their own gravity into clumps
             // (Coughlin & Nixon 2015): a lumpiness fixed to each particle,
-            // so the clumps travel with the gas.
-            const clump = 0.55 + 0.45 * Math.sin(i * 0.37 + 1.3) * Math.sin(i * 0.113 + 0.4 + j * 0.2)
-                + 0.25 * Math.sin(i * 1.71 + j);
-            const w = Math.sqrt(Math.max(1 - a * a - b * b, 0)) * bMax * Math.max(clump, 0.08);
+            // so the clumps travel with the gas. Out of step from one chain
+            // to the next: in step, every lump was a bar straight across the
+            // stream, and it came out striped.
+            const clump = 1 + 0.4 * Math.sin(i * 0.23 + j * 2.4 + 1.3) * Math.sin(i * 0.083 + j * 1.7 + 0.4);
+            const w = Math.sqrt(Math.max(1 - a * a - b * b, 0)) * bMax * clump;
             ev.weight[k] = w;
             total += w;
             ev.alive[k] = 1;

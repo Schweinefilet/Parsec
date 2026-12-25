@@ -59,9 +59,16 @@ describe('useObserverLocation', () => {
         });
         const { result } = renderHook(() => useObserverLocation());
         act(() => result.current.request());
-        expect(result.current.error).toBe('Permission denied');
+        expect(result.current.error).toBe('tracker.geoDenied');
         expect(result.current.asking).toBe(false);
         restore();
+    });
+
+    it('takes a place chosen by hand, and remembers it like any other', () => {
+        const { result } = renderHook(() => useObserverLocation());
+        act(() => result.current.choose({ lat: 21.0285, lon: 105.8542 }));
+        expect(result.current.location).toEqual({ lat: 21.03, lon: 105.85 });
+        expect(JSON.parse(localStorage.getItem(KEY))).toEqual({ lat: 21.03, lon: 105.85 });
     });
 
     it('survives a browser that refuses storage entirely', () => {

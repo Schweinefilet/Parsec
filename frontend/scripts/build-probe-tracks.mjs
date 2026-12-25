@@ -62,7 +62,12 @@ const PROBES = [
 // decimate in something close to drawn units — the renderer owns the real map.
 const ANCHOR_AU    = [0.387, 0.723, 1.0, 1.524, 5.203, 9.537, 19.19, 30.07, 39.48];
 const ANCHOR_SCENE = [48,    72,    96,  128,   190,   245,   295,   340,   410];
-const TOLERANCE = 0.5;      // scene units of allowed deviation from the true path
+// Scene units of allowed deviation from the true path, held in both layouts: the
+// compressed one, and the true distances (AU_UNITS per AU) the site opens in.
+// 0.5 left 26-58 points a track, and the bends showed as corners.
+const TOLERANCE = 0.03;
+const TOLERANCE_TRUE = 0.25;
+const AU_UNITS = 96;
 
 function sceneRadius(au) {
     if (au <= ANCHOR_AU[0]) return (au / ANCHOR_AU[0]) * ANCHOR_SCENE[0];
@@ -113,10 +118,10 @@ async function fetchPass(command, { start, stop, step }) {
 }
 
 // Douglas–Peucker, measuring deviation in drawn scene units.
-function simplify(points, tol) {
+function simplify(points, place, tol) {
     const keep = new Uint8Array(points.length);
     keep[0] = keep[points.length - 1] = 1;
-    const xyz = points.map(drawn);
+    const xyz = points.map(place);
     const stack = [[0, points.length - 1]];
     while (stack.length) {
         const [lo, hi] = stack.pop();
@@ -134,7 +139,7 @@ function simplify(points, tol) {
         }
         if (worst > tol) { keep[at] = 1; stack.push([lo, at], [at, hi]); }
     }
-    return points.filter((_, i) => keep[i]);
+    return keep;
 }
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -147,7 +152,9 @@ for (const probe of PROBES) {
         for (const r of rows) if (!merged.length || r.t > merged[merged.length - 1].t) merged.push(r);
         process.stdout.write(`${probe.id} ${pass.start}..${pass.stop} @${pass.step}: ${rows.length}\n`);
     }
-    const thinned = simplify(merged, TOLERANCE);
+    const near = simplify(merged, drawn, TOLERANCE);
+    const far = simplify(merged, (p) => [p.x * AU_UNITS, p.y * AU_UNITS, p.z * AU_UNITS], TOLERANCE_TRUE);
+    const thinned = merged.filter((_, i) => near[i] || far[i]);
     out[probe.id] = {
         launch: merged[0].t,
         // [days since launch, x, y, z] in AU, J2000 equatorial (ICRF), Sun-centred.

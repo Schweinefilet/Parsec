@@ -1,5 +1,5 @@
 import { useState, useCallback } from 'react';
-import { Navigate, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { Navigate, useLocation, useParams } from 'react-router-dom';
 import {
     Cpu, Clapperboard, Zap, Grid3x3, Pause, Disc, Orbit, MoveVertical, Sparkles, RotateCcw,
 } from 'lucide-react';
@@ -16,6 +16,7 @@ import { DEFAULT_RADIUS, MIN_RADIUS, MAX_RADIUS, KM_PER_M } from '../utils/neutr
 import { PLANETS } from '../utils/protoplanetaryDisk';
 import { tidalRadius } from '../utils/tidalDisruption';
 import { useI18n } from '../i18n';
+import { useGoBack } from '../hooks/useGoBack';
 
 // /exotic/:id: Gargantua and the objects that grew out of it. Gargantua is
 // its own page (GargantuaPage, shown here under the same picker); the rest
@@ -82,7 +83,7 @@ function Toggle({ on, icon, label, onClick }) {
 // its settings, shot and renderer afresh.
 function ExoticView({ id }) {
     const { t, num } = useI18n();
-    const navigate = useNavigate();
+    const goBack = useGoBack();
     const def = EXOTIC[id];
     const k = (key) => `exotic.${KEY[id]}.${key}`;
 
@@ -318,7 +319,7 @@ function ExoticView({ id }) {
                 >
                     <div className="dialog-actions">
                         {failure === 'nowebgl'
-                            ? <button className="action-btn focus-ring" onClick={() => navigate('/')}>{t('nav.back')}</button>
+                            ? <button className="action-btn focus-ring" onClick={goBack}>{t('nav.back')}</button>
                             : <button className="action-btn focus-ring" onClick={retryLower}>{t('gargantua.retryLower')}</button>}
                     </div>
                 </SceneDialog>
@@ -329,7 +330,7 @@ function ExoticView({ id }) {
 
 const ExoticPage = () => {
     const { t } = useI18n();
-    const navigate = useNavigate();
+    const goBack = useGoBack();
     const params = useParams();
     const { search } = useLocation();
     const id = resolveExotic(params.id);
@@ -346,7 +347,7 @@ const ExoticPage = () => {
         <PhoneGate body={t('exotic.desktopBody')}>
             <ExoticFrame>
                 {/* First, so it is first to a keyboard too, as on Gargantua. */}
-                <SceneBack onClick={() => navigate('/')} />
+                <SceneBack onClick={goBack} />
                 <ExoticView key={id} id={id} />
             </ExoticFrame>
         </PhoneGate>

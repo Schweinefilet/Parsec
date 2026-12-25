@@ -48,7 +48,7 @@ describe('useCameraStream', () => {
             const s = await result.current.request();
             expect(s).toBeNull();
         });
-        expect(result.current.error).toBe('Permission denied');
+        expect(result.current.error).toBe('nightSky.camDenied');
         expect(result.current.asking).toBe(false);
         expect(result.current.stream).toBeNull();
         restore();
@@ -61,7 +61,7 @@ describe('useCameraStream', () => {
             const s = await result.current.request();
             expect(s).toBeNull();
         });
-        expect(result.current.error).toBe('This browser cannot use the camera');
+        expect(result.current.error).toBe('nightSky.camUnsupported');
         restore();
     });
 

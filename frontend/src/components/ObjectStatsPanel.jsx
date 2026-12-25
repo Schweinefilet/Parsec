@@ -55,7 +55,7 @@ const ObjectStatsPanel = ({ object: source, className = '' }) => {
                             className="px-3 py-1.5 rounded-lg text-xs font-semibold transition-all mb-0.5 focus-ring"
                             style={selected
                                 ? { background: 'rgba(255,255,255,0.15)', color: 'var(--text-primary)' }
-                                : { color: 'rgba(255,255,255,0.45)' }}
+                                : { color: 'var(--text-tertiary)' }}
                         >
                             {s.sectionLabel ?? s.section}
                         </button>

@@ -71,6 +71,7 @@ const TIERS = {
         nightSkyStars: 2000,
         nightSkyLines: true,     // tens of KB total — on everywhere
         nightSkyTwinkle: false,
+        nightSkyHalo: false,     // soft glow round bright stars, and the air above the horizon
         // Was off on this tier — a few extra screen-space quads while the
         // Sun is on screen read as not worth it next to everything else this
         // tier already trims. Turned back on by request: it's the same
@@ -110,6 +111,7 @@ const TIERS = {
         nightSkyStars: 5000,
         nightSkyLines: true,
         nightSkyTwinkle: true,
+        nightSkyHalo: true,
         lensFlare: true,
         coronaOctaves: 3,
         bloom: null,
@@ -138,6 +140,7 @@ const TIERS = {
         nightSkyStars: 8920,   // the full mag ≤ 6.5 catalog
         nightSkyLines: true,
         nightSkyTwinkle: true,
+        nightSkyHalo: true,
         lensFlare: true,
         coronaOctaves: 4,
         // Only the Sun is in the glare source, so the threshold is not what

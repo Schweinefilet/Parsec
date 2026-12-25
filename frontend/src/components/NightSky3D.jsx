@@ -88,8 +88,10 @@ const STAR_VERTEX_SHADER = /* glsl */`
     uniform float uTwinkle;
     uniform float uTime;
     uniform float uMaxIndex;
+    uniform float uHalo;
     varying float vAlpha;
     varying float vCi;
+    varying float vHalo;
 
     void main() {
         vec3 rotated = uRot * position;
@@ -105,18 +107,30 @@ const STAR_VERTEX_SHADER = /* glsl */`
         if (aIndex >= uMaxIndex) {
             gl_PointSize = 0.0;
             vAlpha = 0.0;
+            vHalo = 0.0;
             vCi = aCi;
             return;
         }
 
-        float flux = pow(2.512, -aMag);
-        float size = clamp(sqrt(flux) * 2.6, 1.4, 7.0) * uPixelRatio;
+        // From magnitude straight to size, not from flux: an area true to the
+        // flux put everything fainter than first magnitude at the same one
+        // pixel, and a sky of equal dots. The eye's own scale is close to
+        // logarithmic, so this one is steep at the bright end and still
+        // tells a third-magnitude star from a fifth.
+        float bright = clamp((6.5 - aMag) / 8.0, 0.0, 1.0);
+        float size = (1.7 + 11.0 * pow(bright, 1.9)) * uPixelRatio;
+        // The rest of the difference is in how strongly it shines.
+        float shine = mix(0.5, 1.0, smoothstep(6.5, 2.8, aMag));
         // A traditional constellation figure's own stars — not the ~150
         // background stars this catalog happens to file under the same IAU
         // region (see the info card's own separate "stars in view" count) —
         // read as 50% brighter, the whole size scaled rather than just the
         // ceiling raised, so the boost holds at every magnitude alike.
-        if (aInFigure > 0.5) size *= 1.5;
+        if (aInFigure > 0.5) { size *= 1.3; shine = max(shine, 0.8); }
+        // The brightest hundred or so get the soft halo a bright star has to
+        // the eye, in a sprite with the room for it.
+        vHalo = uHalo * smoothstep(4.8, 7.0, size / uPixelRatio);
+        size *= 1.0 + 1.6 * vHalo;
 
         // A star's own per-vertex phase (from its rotated position, so it's
         // stable frame to frame without a second attribute) keeps every star
@@ -133,7 +147,7 @@ const STAR_VERTEX_SHADER = /* glsl */`
         // rotated.y == 0. rotated is unit-length (position is a unit EQJ
         // vector and rotation preserves length), so its y component is
         // directly sin(altitude) — see skyRotation.js's HOR -> scene basis.
-        vAlpha = smoothstep(-0.02, 0.05, rotated.y);
+        vAlpha = smoothstep(-0.02, 0.05, rotated.y) * shine;
         vCi = aCi;
     }
 `;
@@ -146,6 +160,7 @@ const STAR_FRAGMENT_SHADER = /* glsl */`
     precision mediump float;
     varying float vAlpha;
     varying float vCi;
+    varying float vHalo;
     uniform float uOpacity;
 
     void main() {
@@ -153,6 +168,10 @@ const STAR_FRAGMENT_SHADER = /* glsl */`
         float r = length(d);
         if (r > 0.5) discard;
         float edge = 1.0 - smoothstep(0.3, 0.5, r);
+        // With a halo: the same disc, shrunk to the middle of the bigger
+        // sprite, and a glow falling away round it.
+        float fall = 1.0 - 2.0 * r;
+        edge = mix(edge, max(1.0 - smoothstep(0.10, 0.20, r), 0.38 * fall * fall), vHalo);
 
         vec3 cool = vec3(0.70, 0.80, 1.0);
         vec3 warm = vec3(1.0, 0.78, 0.58);
@@ -264,13 +283,22 @@ const GROUND_FRAGMENT_SHADER = /* glsl */`
     precision mediump float;
     varying float vY;
     uniform vec3 uHorizonColor;
+    uniform float uAirglow;
     void main() {
+        // Above the horizon: the air itself, thickest where you look through
+        // most of it, in the same tint the ground catches.
+        if (vY > 0.0) {
+            float air = exp(-vY * 9.0) * 0.75 + exp(-vY * 34.0) * 0.6;
+            gl_FragColor = vec4(uHorizonColor * 2.6 + vec3(0.030, 0.050, 0.074), air * uAirglow);
+            return;
+        }
         float t = clamp(-vY, 0.0, 1.0);
         // A tight band right at the horizon, not the 60% of the visible
         // ground the original 0.6 gave the glow — that read as "the ground
         // is the sky's colour", not "the ground catches a little of its
         // light". See horizonColorFor below for why the colour itself changed too.
-        vec3 color = mix(uHorizonColor, vec3(0.01, 0.012, 0.016), smoothstep(0.0, 0.22, t));
+        // It starts darker than the air it meets, so there is an edge to stand on.
+        vec3 color = mix(uHorizonColor * mix(1.0, 0.62, uAirglow), vec3(0.004, 0.005, 0.008), smoothstep(0.0, 0.22, t));
         gl_FragColor = vec4(color, 1.0);
     }
 `;
@@ -579,16 +607,20 @@ const NightSky3D = ({
 
         // ── Ground hemisphere ────────────────────────────────────────────────
         const groundGeo = new THREE.SphereGeometry(
-            DOME_RADIUS * 0.999, 32, 16, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2,
+            DOME_RADIUS * 0.999, 48, q.nightSkyHalo ? 48 : 16, 0, Math.PI * 2,
+            // The whole sphere where there is airglow to draw above the ground
+            q.nightSkyHalo ? 0 : Math.PI / 2, q.nightSkyHalo ? Math.PI : Math.PI / 2,
         );
         const groundMat = new THREE.ShaderMaterial({
             vertexShader: GROUND_VERTEX_SHADER,
             fragmentShader: GROUND_FRAGMENT_SHADER,
-            uniforms: { uHorizonColor: { value: NIGHT.clone() } },
+            uniforms: { uHorizonColor: { value: NIGHT.clone() }, uAirglow: { value: q.nightSkyHalo ? 1 : 0 } },
             side: THREE.BackSide,
+            transparent: true,
             depthWrite: false,
         });
         const ground = new THREE.Mesh(groundGeo, groundMat);
+        ground.renderOrder = -1; // behind the stars, now that it blends
         scene.add(ground);
         groundRef.current = ground;
 
@@ -824,6 +856,7 @@ const NightSky3D = ({
                     uTwinkle: { value: (q.nightSkyTwinkle && !reducedMotionRef.current) ? 1 : 0 },
                     uTime: { value: 0 },
                     uOpacity: { value: 1 },
+                    uHalo: { value: q.nightSkyHalo ? 1 : 0 },
                     uMaxIndex: { value: starCount * getNightSkySettings().density },
                 },
                 transparent: true,
@@ -983,7 +1016,10 @@ const NightSky3D = ({
                 case 'ArrowRight': nudge(NUDGE_DEG, 0); break;
                 case 'ArrowUp':    nudge(0, NUDGE_DEG); break;
                 case 'ArrowDown':  nudge(0, -NUDGE_DEG); break;
-                case 'Escape':     hideInfoCard(); return;
+                case 'Escape':
+                    // The card first; only then whatever is open over the sky
+                    if (infoCardEl.style.display !== 'none') { hideInfoCard(); break; }
+                    return;
                 default: return;
             }
             e.preventDefault();
@@ -1177,7 +1213,9 @@ const NightSky3D = ({
             try {
                 const info = Astronomy.Constellation(ra / 15, dec);
                 const iau = iauByLower?.get(info.symbol.toLowerCase()) ?? info.symbol;
-                label = i18nRef.current.constellationName(iau, info.name);
+                // The catalog's own name first: astronomy-engine calls
+                // Camelopardalis "Camelopardis", under a label that doesn't.
+                label = i18nRef.current.constellationName(iau, segmentsByIau?.get(iau)?.native ?? info.name);
             } catch {
                 label = null;
             }
@@ -1249,7 +1287,8 @@ const NightSky3D = ({
         let animId;
         let frame = 0;
         let lastElapsed = 0;
-        const clock = new THREE.Clock();
+        const startedAt = performance.now();
+        const elapsedSec = () => (performance.now() - startedAt) / 1000;
         const _bodyPos = new THREE.Vector3();
         let lastHeadingText = '';
         let lastAltitudeText = '';
@@ -1308,7 +1347,7 @@ const NightSky3D = ({
         const animate = () => {
             animId = requestAnimationFrame(animate);
             frame++;
-            const elapsed = clock.getElapsedTime();
+            const elapsed = elapsedSec();
             // Clamped the same way SolarSystem3D.jsx's own deltaSec is — a
             // backgrounded tab's first frame back would otherwise report
             // several seconds and fling the pan animation to its end in one jump.
@@ -1426,7 +1465,7 @@ const NightSky3D = ({
             const settings = getNightSkySettings();
             const inAr = arModeRef.current;
             if (starMat) {
-                starMat.uniforms.uTime.value = clock.getElapsedTime();
+                starMat.uniforms.uTime.value = elapsedSec();
                 // Clamped to the low tier's own star budget (2000 —
                 // utils/quality.js's TIERS.low.nightSkyStars, not imported
                 // here since this is specifically an AR-only cost on top of

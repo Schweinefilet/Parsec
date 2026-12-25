@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Play, ArrowUpRight, VideoOff } from 'lucide-react';
+import { LIVE_FEED_STILL } from '../data/objectImages';
 import { useI18n } from '../i18n';
 
 /**
@@ -63,7 +64,10 @@ const LiveFeed = ({ satellite }) => {
             </div>
 
             <div style={{
+                // Never taller than the window has room for: at the page's full
+                // width 16:9 is 700px, and the card outgrew a laptop's screen.
                 position: 'relative', width: '100%', aspectRatio: '16 / 9',
+                maxWidth: 'calc(min(52vh, 460px) * 16 / 9)', marginInline: 'auto',
                 borderRadius: 'var(--r-md)', overflow: 'hidden', background: '#000',
                 border: '1px solid var(--hairline)',
             }}>
@@ -82,7 +86,10 @@ const LiveFeed = ({ satellite }) => {
                         className="flex flex-col items-center justify-center focus-ring"
                         style={{
                             position: 'absolute', inset: 0, width: '100%', height: '100%',
-                            background: 'radial-gradient(circle at 50% 45%, rgba(40,52,74,0.55), rgba(0,0,0,0.9) 70%)',
+                            // A NASA still, not YouTube's own thumbnail: that
+                            // would be a request to them before anyone pressed play.
+                            background: `radial-gradient(circle at 50% 50%, rgba(3,5,9,0.62), rgba(3,5,9,0.30) 70%), url("${LIVE_FEED_STILL}") center / cover, #05070a`,
+                            textShadow: '0 1px 6px rgba(0,0,0,0.9)',
                             border: 'none', cursor: 'pointer', gap: 'var(--s-3)',
                         }}
                     >
@@ -90,7 +97,7 @@ const LiveFeed = ({ satellite }) => {
                             className="flex items-center justify-center"
                             style={{
                                 width: 56, height: 56, borderRadius: 'var(--r-full)',
-                                background: 'rgba(255,255,255,0.10)',
+                                background: 'rgba(10,12,17,0.55)',
                                 border: '1px solid rgba(255,255,255,0.30)',
                                 backdropFilter: 'var(--blur-chrome)', WebkitBackdropFilter: 'var(--blur-chrome)',
                             }}
@@ -100,7 +107,7 @@ const LiveFeed = ({ satellite }) => {
                         <span style={{ fontSize: 'var(--fs-sm)', fontWeight: 700, color: 'rgba(255,255,255,0.92)' }}>
                             {t('feed.play')}
                         </span>
-                        <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-tertiary)', maxWidth: 300, textAlign: 'center' }}>
+                        <span style={{ fontSize: 'var(--fs-xs)', color: 'rgba(255,255,255,0.85)', maxWidth: 300, textAlign: 'center' }}>
                             {t('feed.lazy')}
                         </span>
                     </button>

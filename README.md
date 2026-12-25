@@ -259,6 +259,15 @@ composited `transform`; React hears only when the *set* of labels changes.
 Anything that has to move every frame belongs outside React, the same way
 `simTime` does.
 
+**Focusing something metres across breaks the depth buffer.** At true sizes the
+ISS is 3.5e-8 units wide. A near plane small enough to show it leaves 24 bits of
+depth with nothing for the far field: the Sun, its glow, the orbit lines and the
+sky all land on the same value and tear through each other in triangles.
+`utils/focusDepth.js` picks the near plane from the gap between the camera and
+the body and insets the far plane; the sky sphere draws first and writes no
+depth. Thresholds are the other half of the trap: a "has it moved" test of 1e-4
+is hundreds of craft lengths here, so the follow camera has none.
+
 ### Time
 
 Every position is computed from a date, so making the system explorable in
@@ -510,7 +519,8 @@ rounded to two decimals. A page whose point is "come back tomorrow night"
 cannot ask permission every time, and the sky does not change measurably
 across the kilometre that rounding costs — so the rest of a GPS fix is
 precision with no use and no business being stored. Nothing is sent anywhere;
-the positions are computed on the device.
+the positions are computed on the device. Anyone who says no, or would rather
+look at someone else's sky, picks a city from `data/cities.js` instead.
 
 A flat panorama readout of what was above the horizon — `/tonight` — used to
 sit alongside this, sharing `skyPositions.js` and the stored location. It was
@@ -1025,7 +1035,14 @@ built from them rather than from inline copies:
 | way out | `SceneBack` / `PageHeader` | every non-home page, on the same line |
 | caption + number | `.label` + `.figure` | stats, annotations, HUDs |
 | a name floating in a 3D scene | `.scene-label[data-size]` | planet/moon labels, the night sky's stars and constellations |
-| text input / select | `.glass-input` | search, Compare's pickers |
+| text input / select | `.glass-input` | search, the night sky's cities, Compare's pickers |
+
+Behaviour is shared the same way: `useEscape` is one stack of layers, so Escape
+closes only the top one (`{ page: true }` puts a page's own way out at the
+bottom); `useMenuKeys` gives any `.menu` its arrow keys; `useDialogFocus` holds
+Tab inside a modal; `useGoBack` returns in history, or home for a visitor who
+landed here. Text that floats over the scene carries `data-label-yield`, and
+`utils/labelLayout.js` keeps object labels off it.
 
 Two alignments, never mixed: **chrome frames the window** — the header row (`.edge-row`) and everything floating over a scene (`--scene-inset`) sit on a fixed 32px gutter from the window's own edges (20px on a phone) — while **reading content** (catalog cards, the tracker's panels) sits on the centred 1280px `.spine`. Chrome rode the spine until 5.14.2, which on a wide monitor boxed the whole interface in a few hundred pixels from the edges of an edge-to-edge scene.
 
@@ -1091,6 +1108,9 @@ one. Chandra is the one elliptical orbit in `MOON_DATA` (`ecc`, `eccTrue`,
 `peri`; `moonOffset()` solves Kepler's equation for it): rounder in the
 compressed layout, where its real e ≈ 0.8 would dip perigee inside the
 low-orbit rings, easing to the real shape at true sizes.
+
+`public/sitemap.xml` is generated: run `node scripts/build-sitemap.mjs` after
+adding an object, tab or exotic scene (`sitemap.test.js` fails until you do).
 
 `src/data/landPoints.json` is the odd one out: 15,840 coastline and interior
 points sampled from Natural Earth (public domain), which the ISS tracker uses

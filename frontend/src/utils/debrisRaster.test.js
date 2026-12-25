@@ -44,6 +44,23 @@ describe('the debris raster', () => {
         expect(at(5, 31)).toBe(0);
     });
 
+    it('lays capsules end to end without a seam', () => {
+        const R = createRaster();
+        // A straight, even stream in pieces about as long as it is wide.
+        for (let k = 0; k < 20; k++) addCapsule(R, 40, -20 + 2 * k, 40, -18 + 2 * k, 1.5, 1, 6000, 0, 0);
+        const along = [];
+        for (let y = -10; y <= 10; y += 0.25) {
+            const col = Math.floor((Math.log(Math.hypot(40, y)) - R.lnMin) / R.dLn);
+            const r = R.r[col];
+            const j = Math.round((Math.atan2(y, 40) / (2 * Math.PI) + 0.5) * R.height - 0.5);
+            // Off the line's centre by whatever the texel grid leaves; undo it.
+            const d = r * R.cos[j] - 40;
+            if (Math.abs(d) < 1) along.push(R.data[(j * R.width + col) * 4] / Math.exp(-((d / 1.5) ** 2)));
+        }
+        expect(along.length).toBeGreaterThan(40);
+        expect(Math.max(...along) / Math.min(...along)).toBeLessThan(1.03);
+    });
+
     it('draws nothing before the star lets go, and the whole star just after', () => {
         const ev = createEvent(1.5);
         const R = createRaster();

@@ -2300,3 +2300,20 @@ export const CATEGORY_COUNTS = Object.fromEntries(
 
 export const getObjectById = (id) =>
     OBJECTS.find(o => o.id === id) ?? null;
+
+// Names people type or guess into an address, for ids that are called
+// something else here.
+const ID_ALIASES = {
+    moon: 'luna', 'the-moon': 'luna',
+    'james-webb': 'jwst', webb: 'jwst',
+    'voyager-1': 'voyager1', 'voyager-2': 'voyager2',
+    'sputnik-1': 'sputnik1', sputnik: 'sputnik1',
+};
+
+/** The catalog id an address means, or null if there is no such object. */
+export const resolveObjectId = (raw) => {
+    if (!raw) return null;
+    const id = raw.toLowerCase();
+    const known = ID_ALIASES[id] ?? id;
+    return getObjectById(known) ? known : null;
+};

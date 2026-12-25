@@ -14,6 +14,12 @@ export const WHATS_NEW = [
     {
         version: '6.0',
         changes: [
+            'Fly to the space station, Tiangong, Hubble or Chandra and it is there in front of you, lit, instead of an empty patch of sky. Small moons are no longer black discs either.',
+            'The night sky looks like one: bright stars stand out from faint ones, and the horizon has a glow above it. You can also pick a city rather than sharing where you are.',
+            'Names in the solar system no longer print over each other, the Sun or the text around them, and small print is brighter everywhere.',
+            'Go back returns you to the place in the catalog you left, Escape closes one thing at a time, and every menu works from the keyboard.',
+            'The solar wind in the live strip is now a real reading from NOAA.',
+            'Better photographs of Ganymede, Callisto and Phobos, and worlds nobody has photographed show their real orbit instead of a plain circle.',
             'The exotic objects run several times faster, so Gargantua, the wormhole, the merging black holes, the torn-apart star and WR 104 all move far more smoothly at the same sharpness.',
             'Earth has company: Tiangong, Hubble and the Chandra X-ray Observatory now orbit it alongside the ISS. Focus Earth to see their paths, with Chandra on its long, looping orbit a third of the way to the Moon, and click one to fly up to it.',
             'Version 6: beyond the solar system. The exotic objects page, behind the atom icon in the header, is now a part of the site in its own right: Gargantua, a wormhole, two black holes merging, a star torn apart by a black hole and WR 104’s spiral of dust, each drawn ray by ray from real physics.',

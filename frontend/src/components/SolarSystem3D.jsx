@@ -17,6 +17,8 @@ import { proceduralSurface } from '../utils/proceduralTextures';
 import { buildSpacecraft, hasSpacecraftModel } from '../utils/spacecraftModels';
 import { createSunLensflare, sunFlareScale, setSunFlareScale, setSunFlareGains } from '../utils/lensFlareTextures';
 import { createSunSurfaceMaterial, setSunSurfaceMap, createCoronaMaterial, createCoronaMesh, createSunGlare, setSunGlare } from '../utils/sunShaders';
+import { focusNear, insetFarPlane } from '../utils/focusDepth';
+import { placeLabel, labelAt } from '../utils/labelLayout';
 import { createSceneRenderer, BLOOM_LAYER, OCCLUDER_LAYER } from '../utils/sceneComposer';
 import { simNow, isLive } from '../utils/simTime';
 import { setCameraSnapshot } from '../utils/shareView';
@@ -66,6 +68,22 @@ let _exitState = { active: false, cameraPos: null, targetPos: null };
  * frame's left edge at 16:9, and a squarer window runs out of horizontal room
  * before it runs out of vertical.
  */
+// Light on the near side of a focused moon. The camera frames it with the Sun
+// ahead at ten o'clock, so most of the disc it shows is the night side, and at
+// true brightness that is black. This is the photographer's fill (or, for the
+// Moon, earthshine): enough to read the surface by, well under the lit limb.
+// A term in the moon's own shader rather than a light in the scene, so it costs
+// nothing and touches nothing else in frame.
+const MOON_FILL = 0.075;
+// A spacecraft has flat panels to read rather than a globe, and no lit limb to
+// outshine, so it gets more.
+const CRAFT_FILL = 0.3;
+const FILL_GLSL = `{
+    // Fill from beside the camera, on the body you flew to: see MOON_FILL.
+    float facing = max(dot(normalize(normal), normalize(vViewPosition)), 0.0);
+    gl_FragColor.rgb += diffuseColor.rgb * uFill * (0.3 + 0.7 * facing);
+}`;
+
 const WIDE_FRAMING_QUERY =
     '(min-width: 768px) and (min-height: 521px) and (min-aspect-ratio: 5/4)';
 const wideFraming = () => typeof window !== 'undefined'
@@ -96,6 +114,9 @@ const SolarSystem3D = ({
     useEffect(() => subscribeScale(() => setScaleStageUI(getScaleStage())), []);
     const [moonLabelsReady, setMoonLabelsReady] = useState(false);
     const labelElsRef = useRef(new Map());
+    // Read by the canvas handlers: a moon's name is no target until it has faded in
+    const labelsShownRef = useRef(true);
+    labelsShownRef.current = !focusedId || moonLabelsReady;
     // Filled by the scene effect with { enter(id), leave() } so the floating
     // labels — which sit beside their body, not over the canvas — can drive the
     // same hover state a raycast would: light the orbit ring, hold the drift,
@@ -174,7 +195,7 @@ const SolarSystem3D = ({
         // Shadow maps are the single most expensive thing here on a mobile GPU.
         // The analytic ring and moon shadows are shader maths and stay on.
         renderer.shadowMap.enabled = q.shadows;
-        renderer.shadowMap.type    = THREE.PCFSoftShadowMap;
+        renderer.shadowMap.type    = THREE.PCFShadowMap;
         mount.appendChild(renderer.domElement);
         renderer.domElement.setAttribute('role', 'img');
         renderer.domElement.setAttribute('aria-label', canvasLabelRef.current);
@@ -867,10 +888,16 @@ const SolarSystem3D = ({
                 map:   skyTex,
                 color: 0x808080,
                 side:  THREE.BackSide,
+                // Drawn first and out of the depth buffer: it is behind
+                // everything by definition. In it, its depth and the Sun's
+                // glow's came out equal once the camera was parked on something
+                // metres across, and triangles of sky cut through the glow.
+                depthWrite: false,
             });
             geos.push(skyGeo);
             mats.push(skyMat);
             skySphere = new THREE.Mesh(skyGeo, skyMat);
+            skySphere.renderOrder = -1;
             scene.add(skySphere);
         };
         const syncSky = () => {
@@ -2176,9 +2203,15 @@ const SolarSystem3D = ({
             // Store the planet-position Vector3 in userData so the animate loop can
             // mutate it in place — the shader uniform points to the same object.
             moonMat.userData.planetShadowPos = new THREE.Vector3();
+            // Live, like the position: at true sizes the planet shrinks three
+            // hundredfold, and a shadow still cast by the drawn one covered
+            // its moons for half of every orbit.
+            moonMat.userData.planetShadowRadius = { value: planetR };
+            moonMat.userData.fill = { value: 0 };
             moonMat.onBeforeCompile = (shader) => {
                 shader.uniforms.uPlanetPos    = { value: moonMat.userData.planetShadowPos };
-                shader.uniforms.uPlanetRadius = { value: planetR };
+                shader.uniforms.uPlanetRadius = moonMat.userData.planetShadowRadius;
+                shader.uniforms.uFill         = moonMat.userData.fill;
                 moonMat.userData.shader = shader;
                 shader.vertexShader = 'varying vec3 vMoonWorldPos;\n' +
                     shader.vertexShader.replace(
@@ -2186,7 +2219,7 @@ const SolarSystem3D = ({
                         '#include <project_vertex>\nvMoonWorldPos = (modelMatrix * vec4(position, 1.0)).xyz;'
                     );
                 shader.fragmentShader =
-                    'varying vec3 vMoonWorldPos;\nuniform vec3 uPlanetPos;\nuniform float uPlanetRadius;\n' +
+                    'varying vec3 vMoonWorldPos;\nuniform vec3 uPlanetPos;\nuniform float uPlanetRadius;\nuniform float uFill;\n' +
                     shader.fragmentShader.replace(
                         '#include <tonemapping_fragment>',
                         `{
@@ -2199,6 +2232,7 @@ const SolarSystem3D = ({
                                 float shadow = 1.0 - smoothstep(r2 * 0.85, r2 * 1.15, d2);
                                 gl_FragColor.rgb *= mix(1.0, 0.06, shadow);
                             }
+                            ${FILL_GLSL}
                         }
                         #include <tonemapping_fragment>`
                     );
@@ -2358,6 +2392,13 @@ const SolarSystem3D = ({
                         holder.add(group);
                         moonMesh.add(holder);
                         moonMat.visible = false;
+                        for (const m of materials) {
+                            m.onBeforeCompile = (shader) => {
+                                shader.uniforms.uFill = moonMat.userData.fill;
+                                shader.fragmentShader = 'uniform float uFill;\n' + shader.fragmentShader
+                                    .replace('#include <tonemapping_fragment>', `${FILL_GLSL}\n#include <tonemapping_fragment>`);
+                            };
+                        }
                         geos.push(...geometries);
                         mats.push(...materials);
                     });
@@ -2501,7 +2542,26 @@ const SolarSystem3D = ({
             });
         };
 
+        // The label under the pointer, if any. The labels themselves take no
+        // pointer events (see placedLabels).
+        const labelUnder = (e) => {
+            if (!labelsShownRef.current) return null;
+            const b = renderer.domElement.getBoundingClientRect();
+            return labelAt(e.clientX - b.left, e.clientY - b.top, placedLabels);
+        };
+        // A drag ends in a click event too, and turning the scene must not fly
+        // you to whatever the pointer happened to stop on.
+        let pressX = 0, pressY = 0;
+        const handlePress = (e) => { pressX = e.clientX; pressY = e.clientY; };
+
         const handleClick = (e) => {
+            if (Math.hypot(e.clientX - pressX, e.clientY - pressY) > 6) return;
+            const named = labelUnder(e);
+            if (named) {
+                pendingFocusCamPos = camera.position.clone();
+                navigateRef.current(`/object/${named}`);
+                return;
+            }
             toNDC(e);
             raycaster.setFromCamera(mouse, camera);
             const hits = raycaster.intersectObjects(getSelectableMeshes(), false);
@@ -2531,6 +2591,13 @@ const SolarSystem3D = ({
         };
 
         const handleMouseMove = (e) => {
+            // Its name counts as the body: light the orbit, mark the moon.
+            const named = e.buttons ? null : labelUnder(e);
+            if (named) {
+                sceneHoverRef.current?.enter(named);
+                renderer.domElement.style.cursor = 'pointer';
+                return;
+            }
             toNDC(e);
             raycaster.setFromCamera(mouse, camera);
             const hits = raycaster.intersectObjects(getSelectableMeshes(), false);
@@ -2555,28 +2622,20 @@ const SolarSystem3D = ({
             }
         };
 
+        renderer.domElement.addEventListener('pointerdown', handlePress);
         renderer.domElement.addEventListener('click',     handleClick);
         renderer.domElement.addEventListener('mousemove', handleMouseMove);
         // The mouse can leave mid-hover without a final raycast miss ever
         // landing — past the viewport edge, onto browser chrome, or a fast
         // flick off-window. Without this nothing runs clearHover() and the
         // cursor/orbit/moon-slow state sticks.
-        //
-        // It listens on the container, not the canvas, and that is the whole
-        // point: the floating labels are children of the container stacked
-        // over the canvas, so crossing from a body onto its own name is a
-        // canvas mouseleave but not a container one. On the canvas this fired
-        // *after* React's onMouseEnter for the label — the label lit its orbit
-        // and marked its moon, and the leave that followed wiped both.
         mount.addEventListener('mouseleave', clearHover);
 
         // ── Label hover bridge ─────────────────────────────────────────────────
-        // A floating label is a DOM button 12px off to the side of its body, so
-        // hovering it never crosses the canvas and the raycast above never runs.
-        // These do by name what handleMouseMove does by ray: hover the body's
-        // orbit ring, mark a hovered moon, and hold the idle drift still. The
-        // label's own mouseleave (or the next mousemove over the canvas) undoes
-        // it the same way the empty-hit branch does.
+        // Pointing at a body's name (handleMouseMove, via labelAt) or tabbing to
+        // it does by id what a ray hit does: hover the body's orbit ring, mark a
+        // hovered moon, and hold the idle drift still. The next mousemove off it,
+        // or the button's blur, undoes it the way the empty-hit branch does.
         const meshForId = (bid) => planetMeshes.find(m => m.userData.id === bid);
         sceneHoverRef.current = {
             enter(bid) {
@@ -2669,11 +2728,8 @@ const SolarSystem3D = ({
                 });
                 return out;
             }
-            // Focused on a moon — label the moon itself
-            const focusedMoon = MOON_DATA.find(m => m.id === focused);
-            const moonMesh = focusedMoon ? moonMeshRefs.get(focusedMoon.name) : null;
-            if (moonMesh) out.push(
-                { key: `moon:${focusedMoon.name}`, id: focusedMoon.id, name: focusedMoon.name, kind: 'moon', object3d: moonMesh });
+            // Focused on a moon, a craft or a small body: no labels. Its name is
+            // the page's title already, and a label would print on its own disc.
             return out;
         };
 
@@ -2855,14 +2911,56 @@ const SolarSystem3D = ({
         });
 
         const _labelProj = new THREE.Vector3();
-        // Where labels have already landed this pass. Two bodies can be a pixel
-        // apart on screen — a conjunction, or the whole inner system once
-        // distances are true — and stacked text reads as breakage rather than
-        // as the point. The roster is ordered planets, then small bodies, then
-        // probes, so dropping the later one keeps the more important name.
-        const labelSpots = [];
-        const LABEL_CLEAR_X = 46;
-        const LABEL_CLEAR_Y = 13;
+        // Where labels have landed this pass, as { id, rect }. The roster is
+        // ordered planets, then small bodies, then probes, so when two collide
+        // it is the less important name that moves or goes. Pointers are tested
+        // against these too (labelAt), rather than against the DOM nodes, so a
+        // drag that starts on a name still turns the scene.
+        const placedLabels = [];
+        const labelRects   = [];
+        const labelSizes   = new Map();   // key → { text, w, h }
+        const labelSides   = new Map();   // key → 'r' | 'l' | null (hidden)
+        // Page text and controls a label must not print over. Read a few times
+        // a second rather than every frame: it is a layout read, and none of it
+        // moves faster than that.
+        let textRects = [];
+        let textRectsAt = -Infinity;
+        const measureText = (now) => {
+            if (now - textRectsAt < 200) return;
+            textRectsAt = now;
+            const base = mount.getBoundingClientRect();
+            textRects = [];
+            if (base.bottom < 0) return;
+            for (const el of document.querySelectorAll('[data-label-yield]')) {
+                if (el.closest('[inert]')) continue;
+                const b = el.getBoundingClientRect();
+                if (!b.width || !b.height) continue;
+                textRects.push({
+                    l: b.left - base.left, r: b.right - base.left,
+                    t: b.top - base.top, b: b.bottom - base.top,
+                });
+            }
+        };
+        const hideLabel = (t, el) => {
+            labelSides.set(t.key, null);
+            if (el.style.visibility !== 'hidden') el.style.visibility = 'hidden';
+        };
+        const _sunProj = new THREE.Vector3();
+        // The Sun on screen with the brightest of its glare, which no label is
+        // legible on. Only in the overview: from a planet, the glare is off at
+        // ten o'clock and the names are of its moons.
+        const sunDisc = () => {
+            _sunProj.setFromMatrixPosition(sunMesh.matrixWorld);
+            const d = camera.position.distanceTo(_sunProj);
+            _sunProj.project(camera);
+            if (_sunProj.z > 1) return null;
+            const pxPerUnit = viewH / (2 * d * Math.tan((camera.fov * Math.PI) / 360));
+            return {
+                x: (_sunProj.x + 1) / 2 * viewW,
+                y: -(_sunProj.y - 1) / 2 * viewH,
+                r: Math.max(9, SUN_RADIUS * sunScale.scale.x * pxPerUnit * 1.25),
+            };
+        };
         const positionLabels = () => {
             const els = labelElsRef.current;
             if (els.size === 0) return;
@@ -2875,7 +2973,11 @@ const SolarSystem3D = ({
                 }
                 return;
             }
-            labelSpots.length = 0;
+            placedLabels.length = 0;
+            labelRects.length = 0;
+            measureText(performance.now());
+            const overview = !focusedIdRef.current;
+            const disc = overview ? sunDisc() : null;
             for (const t of labelTargets) {
                 const el = els.get(t.key);
                 if (!el) continue;   // roster changed; its node lands next commit
@@ -2883,30 +2985,32 @@ const SolarSystem3D = ({
                 _labelProj.project(camera);
                 // Anything off screen is simply not drawn
                 if (_labelProj.z > 1 || Math.abs(_labelProj.x) > 1.05 || Math.abs(_labelProj.y) > 1.05) {
-                    if (el.style.visibility !== 'hidden') el.style.visibility = 'hidden';
+                    hideLabel(t, el);
                     continue;
                 }
                 const x = (_labelProj.x + 1) / 2 * viewW;
                 const y = -(_labelProj.y - 1) / 2 * viewH;
-                // Only in the home view. Focused on a planet the labels are
-                // its moons, which are close together by nature and are the
-                // thing being looked at — dropping Deimos because it is near
+                // Measured once per name (and again when the language changes
+                // it): offsetWidth is a layout read.
+                let size = labelSizes.get(t.key);
+                if (!size || size.text !== el.textContent) {
+                    size = { text: el.textContent, w: el.offsetWidth, h: el.offsetHeight };
+                    labelSizes.set(t.key, size);
+                }
+                // Focused on a planet the labels are its moons, which are close
+                // together by nature and are the thing being looked at, so they
+                // may overlap each other — dropping Deimos because it is near
                 // Phobos would be throwing away the answer.
-                let crowded = false;
-                if (!focusedIdRef.current) for (const spot of labelSpots) {
-                    if (Math.abs(spot.x - x) < LABEL_CLEAR_X && Math.abs(spot.y - y) < LABEL_CLEAR_Y) {
-                        crowded = true;
-                        break;
-                    }
-                }
-                if (crowded) {
-                    if (el.style.visibility !== 'hidden') el.style.visibility = 'hidden';
-                    continue;
-                }
-                labelSpots.push({ x, y });
+                const spot = placeLabel({ x, y, w: size.w, h: size.h },
+                    { text: textRects, labels: labelRects, disc, keep: !overview },
+                    labelSides.get(t.key));
+                if (!spot) { hideLabel(t, el); continue; }
+                labelSides.set(t.key, spot.side);
+                labelRects.push(spot.rect);
+                placedLabels.push({ id: t.id, rect: spot.rect });
                 // A transform rather than left/top: moving a label this way is
                 // composited and costs no layout.
-                el.style.transform = `translate3d(${x + 12}px, ${y}px, 0) translateY(-50%)`;
+                el.style.transform = `translate3d(${spot.rect.l}px, ${y}px, 0) translateY(-50%)`;
                 if (el.style.visibility !== 'visible') el.style.visibility = 'visible';
                 // Within a band, closer objects (lower depth) stack higher.
                 const band = LABEL_BANDS[t.kind];
@@ -3454,8 +3558,9 @@ const SolarSystem3D = ({
                         // the gap outright, so the very first frame of a
                         // fresh focus is never judged against the previous
                         // (likely far too large) near plane.
-                        camera.near = Math.max(Math.min(0.01, framedRadius * 0.02), framedRadius * 0.1);
+                        camera.near = focusNear(currentFocusedId, framedRadius, dist);
                         camera.updateProjectionMatrix();
+                        insetFarPlane(camera);
                         // Normally the user's azimuth is kept, which is right
                         // for a planet: whichever side you approached from is
                         // the side you meant. Read off the camera's own current
@@ -3653,6 +3758,12 @@ const SolarSystem3D = ({
                         focusEndQuat.setFromRotationMatrix(_focusLookMat);
                         focusProgress  = 0;
                         focusAnimating = true;
+                        // Follow from here, not from the next frame: the course
+                        // was set against where the body is now, and by the time
+                        // the chase below runs it has already moved. That step is
+                        // dozens of times a spacecraft's own length.
+                        focusFollowPrev.copy(planetPos);
+                        focusFollowId = currentFocusedId;
                         // A new flight frames its own body from centre; the
                         // offset then eases back in if and when a panel asks
                         // for it.
@@ -3778,7 +3889,13 @@ const SolarSystem3D = ({
                 if (!parentGroup || !moonMesh) return;
                 // Keep planet-shadow uniform in sync with the planet's current world position
                 const shadowVec = moonMesh.material?.userData?.planetShadowPos;
-                if (shadowVec) parentGroup.getWorldPosition(shadowVec);
+                if (shadowVec) {
+                    parentGroup.getWorldPosition(shadowVec);
+                    const parentDef = PLANETS.find(p => p.name === moon.parent);
+                    const { planetShadowRadius, fill } = moonMesh.material.userData;
+                    if (parentDef) planetShadowRadius.value = scaledRadius(parentDef.id, sizeT);
+                    fill.value += ((moon.id !== currentFocusedId ? 0 : moon.craft ? CRAFT_FILL : MOON_FILL) - fill.value) * ease(0.05);
+                }
                 const parentFocused = (focusedPlanet && moon.parent === focusedPlanet.name)
                     || (focusedMoonParent && moon.parent === focusedMoonParent);
                 let angle;
@@ -3884,7 +4001,10 @@ const SolarSystem3D = ({
                 // The one you are pointing at or flying with stands out a
                 // little from the others — four rings round one planet are
                 // otherwise hard to tell apart.
-                const lineTgt = (focused || hovered) ? 0.6 : parentFocused ? 0.35 : 0;
+                // Except your own at true size: the ring is a polygon with
+                // sides hundreds of kilometres long, and from something
+                // metres across you would be looking along one of them.
+                const lineTgt = focused ? 0.6 * (1 - sizeT) : hovered ? 0.6 : parentFocused ? 0.35 : 0;
                 c.mat.opacity += (lineTgt - c.mat.opacity) * ease(0.08);
                 // Its geometry is built at radiusScale 1, never rebuilt for
                 // true sizes the way a body's own drawn radius is. Scaling
@@ -4079,7 +4199,11 @@ const SolarSystem3D = ({
                 if (focusFollowId === currentFocusedId) {
                     _followDelta.subVectors(targetPos, focusFollowPrev);
                     const step2 = _followDelta.lengthSq();
-                    if (step2 > 1e-10 && step2 < FOCUS_FOLLOW_MAX_STEP * FOCUS_FOLLOW_MAX_STEP) {
+                    // Any step at all, however small: the ISS moves about 1e-5
+                    // of a unit a frame at true sizes, and that is a hundred
+                    // times its own width. A floor here let it (and every small
+                    // moon) slide out from in front of the camera.
+                    if (step2 > 0 && step2 < FOCUS_FOLLOW_MAX_STEP * FOCUS_FOLLOW_MAX_STEP) {
                         if (focusAnimating) {
                             focusStartCamPos.add(_followDelta);
                             focusEndCamPos.add(_followDelta);
@@ -4127,17 +4251,21 @@ const SolarSystem3D = ({
                 // The body's radius as currently drawn, so focusing still frames
                 // it at true sizes — where the unscaled 1.31 would park the
                 // camera three units off a four-thousandths-of-a-unit Earth.
-                const planetRadius = Math.max(1e-4,
-                    framingRadius(currentFocusedId, sizeT)
-                        || (bodyDef?.r ?? bodyDef?.radius ?? 3.5));
+                // No floor: at true sizes the ISS is 3.5e-8 of a unit across, and
+                // the 1e-4 there used to be here held the camera 390 km off it.
+                const planetRadius = framingRadius(currentFocusedId, sizeT)
+                    || (bodyDef?.r ?? bodyDef?.radius ?? 3.5);
                 controls.minDistance = planetRadius * 2.5;
                 // Near plane must stay smaller than the closest moon can get to the camera.
                 // e.g. Saturn r=3.56 → cam at 14.46, Mimas orbitR=13 → gap=1.46.
                 // Using 0.1× radius keeps near well below that gap for all planet/moon combos.
                 // The floor drops with true sizes for the same reason the rest
                 // of this does — at 0.01 it would clip a true-size Earth away.
-                camera.near = Math.max(Math.min(0.01, planetRadius * 0.02), planetRadius * 0.1);
+                // Moons and craft can afford a further one — see focusNear.
+                camera.near = focusNear(currentFocusedId, planetRadius,
+                    camera.position.distanceTo(controls.target));
                 camera.updateProjectionMatrix();
+                insetFarPlane(camera);
 
                 if (focusAnimating) {
                     if (isInteracting) {
@@ -4371,7 +4499,7 @@ const SolarSystem3D = ({
                 _focusEndOffset.subVectors(focusEndCamPos, targetPos);
                 const startDist = _focusStartOffset.length();
                 const endDist   = _focusEndOffset.length();
-                if (startDist > 1e-6 && endDist > 1e-6) {
+                if (startDist > 0 && endDist > 0) {
                     const dist = startDist * Math.pow(endDist / startDist, t);
                     _focusDir.copy(_focusStartOffset).divideScalar(startDist)
                         .lerp(_focusEndOffset.divideScalar(endDist), t)
@@ -4927,7 +5055,7 @@ const SolarSystem3D = ({
                     overview's layout — how far apart the orbits are drawn —
                     and once the camera is sitting on one planet there is no
                     layout left for it to be about. */}
-                <div className="scene-note" data-hidden={!!focusedId || undefined}>
+                <div className="scene-note" data-label-yield data-hidden={!!focusedId || undefined}>
                     {t(scaleStage === SCALE_SIZES ? 'scene.allToScale'
                         : scaleStage === SCALE_DISTANCES ? 'scene.distancesToScale'
                             : 'scene.notToScale')}
@@ -4944,10 +5072,11 @@ const SolarSystem3D = ({
                     means a re-render here can never undo the loop's writes.
                     Planet labels stack 20–28, small bodies 12–16, moons 4–8.
 
-                    pointerEvents:none on the button keeps a drag that starts on
-                    a label orbiting the scene rather than being swallowed; the
-                    text span opts back in, so the glyphs themselves are the
-                    click target. Neither affects keyboard focus. */}
+                    They take no pointer events at all: a drag that starts on
+                    a name turns the scene, and clicks and hovers on one are
+                    found by the canvas handlers from where the loop put it
+                    (labelAt), with a 24px target. Keyboard focus and
+                    assistive tech still use the button. */}
                 {labelRoster.map(({ key, id, name, kind }) => {
                     const isMoon      = kind === 'moon';
                     const isSmallBody = kind === 'small-body';
@@ -4960,11 +5089,8 @@ const SolarSystem3D = ({
                             else labelElsRef.current.delete(key);
                         }}
                         onClick={() => id && navigate(`/object/${id}`)}
-                        // Match the hover the canvas gives the body itself —
-                        // orbit ring lit, drift held, moon slowed — and give a
-                        // keyboard the same feedback as it tabs through.
-                        onMouseEnter={() => id && sceneHoverRef.current?.enter(id)}
-                        onMouseLeave={() => sceneHoverRef.current?.leave()}
+                        // Give a keyboard the hover the canvas gives a pointer:
+                        // orbit ring lit, drift held, moon slowed.
                         onFocus={() => id && sceneHoverRef.current?.enter(id)}
                         onBlur={() => sceneHoverRef.current?.leave()}
                         aria-label={t('scene.flyTo', { name: bodyName(name) })}
@@ -4985,7 +5111,7 @@ const SolarSystem3D = ({
                         <span
                             className="scene-label"
                             data-size={isMoon || isSmallBody ? 'minor' : undefined}
-                            style={{ display: 'block', pointerEvents: 'auto', cursor: 'pointer' }}
+                            style={{ display: 'block' }}
                         >
                             {bodyName(name)}
                         </span>

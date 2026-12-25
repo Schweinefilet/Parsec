@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
 import { MapPin, Eye, Camera, RotateCw } from 'lucide-react';
 import NightSky3D from '../components/NightSky3D';
 import NightSkyPanel from '../components/NightSkyPanel';
@@ -13,6 +13,8 @@ import { useCameraStream } from '../hooks/useCameraStream';
 import { isArViewerSupported } from '../utils/arSupport';
 import { requestDeviceOrientationPermission } from '../utils/deviceOrientation';
 import { useI18n } from '../i18n';
+import { CITIES, citiesIn } from '../data/cities';
+import { useGoBack } from '../hooks/useGoBack';
 
 // Full bleed out of AppShell's centred <main> (max-w-7xl mx-auto — 1280px on
 // a wide screen, with the rest split as equal margins). Both margins, not
@@ -55,9 +57,9 @@ function isPortraitOrientation() {
  * prompt — both read the same utils/useObserverLocation.js.
  */
 const NightSkyPage = () => {
-    const { t, rtl } = useI18n();
-    const navigate = useNavigate();
-    const { location, error, asking, request } = useObserverLocation();
+    const { t, rtl, intl, locale: code } = useI18n();
+    const goBack = useGoBack();
+    const { location, error, asking, request, choose, forget } = useObserverLocation();
     // A constellation picked from the header search bar (ObjectSearch.jsx)
     // — /sky?con=Ori — rather than a route param: constellations aren't
     // catalog objects with an /object/:id page of their own, just a spot to
@@ -117,7 +119,7 @@ const NightSkyPage = () => {
         setArOrientationError(null);
         const orientationGranted = await requestDeviceOrientationPermission();
         if (!orientationGranted) {
-            setArOrientationError('Motion & orientation access was denied');
+            setArOrientationError('nightSky.motionDenied');
             setArBusy(false);
             return;
         }
@@ -179,20 +181,35 @@ const NightSkyPage = () => {
 
     // The shared way out of a full-bleed page (components/SceneBack), on the
     // same spine as the wordmark above it and as the focused-body view's copy.
-    const backButton = <SceneBack onClick={() => navigate('/')} />;
+    const backButton = <SceneBack onClick={goBack} />;
 
     if (!location) {
         return (
             <div style={FULL_BLEED}>
                 {backButton}
-                <SceneDialog icon={Eye} title={t('nightSky.askTitle')} body={t('nightSky.askBody')}>
-                    {error && <p className="dialog-error">{error}</p>}
+                <SceneDialog icon={Eye} titleAs="h1" title={t('nightSky.askTitle')} body={t('nightSky.askBody')}>
+                    {error && <p className="dialog-error" role="alert">{t(error)}</p>}
                     <div className="dialog-actions">
                         <button onClick={request} disabled={asking} className="action-btn focus-ring">
                             <MapPin aria-hidden="true" />
                             {t(asking ? 'nightSky.asking' : 'nightSky.useLocation')}
                         </button>
                     </div>
+                    {/* The other way in, always here rather than only after a
+                        refusal: not wanting to share a location is reason
+                        enough, and so is wanting to see somebody else's sky. */}
+                    <select
+                        className="glass-input dialog-select focus-ring"
+                        aria-label={t('nightSky.pickCity')}
+                        value=""
+                        onChange={(e) => {
+                            const city = CITIES.find((c) => c.id === e.target.value);
+                            if (city) choose(city);
+                        }}
+                    >
+                        <option value="" disabled>{t('nightSky.pickCity')}</option>
+                        {citiesIn(code, intl).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                    </select>
                 </SceneDialog>
             </div>
         );
@@ -200,6 +217,7 @@ const NightSkyPage = () => {
 
     return (
         <div style={FULL_BLEED}>
+            <h1 className="sr-only">{t('nightSky.title')}</h1>
             {backButton}
             {arSupported && (
                 <button
@@ -247,7 +265,7 @@ const NightSkyPage = () => {
                     scrim passive maxWidth={320} zIndex={25}
                 />
             )}
-            <NightSkyPanel onOpen={onSettingsOpened} arMode={arMode} />
+            <NightSkyPanel onOpen={onSettingsOpened} onChangeLocation={forget} arMode={arMode} />
             {/* The same clock TimeControl scrubs on the solar-system page —
                 utils/simTime.js is a site-wide singleton, not scoped to a
                 route, so a date set here is still set there and back. Brought
@@ -272,7 +290,7 @@ const NightSkyPage = () => {
                     onDismiss={() => endCoach(true)}
                 />
             )}
-            <p className="scene-credit">{t('nightSky.credit')}</p>
+            <p className="scene-credit" data-above-clock>{t('nightSky.credit')}</p>
         </div>
     );
 };

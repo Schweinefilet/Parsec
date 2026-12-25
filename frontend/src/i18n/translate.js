@@ -57,8 +57,12 @@ function interpolate(text, vars, numerals) {
         ? text.replace(/\{(\w+)\}/g, (whole, name) =>
             Object.prototype.hasOwnProperty.call(vars, name) ? String(vars[name]) : whole)
         : text;
-    return localizeDigits(filled, numerals);
+    // The brand is a wordmark, not a sentence with a number in it: P4RSEC keeps
+    // its 4 in every language.
+    return filled.split(BRAND).map((part) => localizeDigits(part, numerals)).join(BRAND);
 }
+
+const BRAND = 'P4RSEC';
 
 const pluralRulesCache = new Map();
 function pluralCategory(intl, n) {

@@ -36,13 +36,14 @@ const round = (n) => Number(n.toFixed(PRECISION));
 
 export function useObserverLocation() {
     const [location, setLocation] = useState(read);
+    // A key for t(), never a sentence: the reader may not read English.
     const [error, setError] = useState(null);
     const [asking, setAsking] = useState(false);
 
     useEffect(() => { write(location); }, [location]);
 
     const request = useCallback(() => {
-        if (!navigator.geolocation) { setError('This browser cannot share a location'); return; }
+        if (!navigator.geolocation) { setError('tracker.geoUnsupported'); return; }
         setError(null);
         setAsking(true);
         navigator.geolocation.getCurrentPosition(
@@ -51,7 +52,7 @@ export function useObserverLocation() {
                 setAsking(false);
             },
             (err) => {
-                setError(err.code === 1 ? 'Permission denied' : 'Could not get your location');
+                setError(err.code === 1 ? 'tracker.geoDenied' : 'tracker.geoFailed');
                 setAsking(false);
             },
             { timeout: 10000, maximumAge: 300000 },
@@ -60,5 +61,11 @@ export function useObserverLocation() {
 
     const forget = useCallback(() => { setLocation(null); setError(null); }, []);
 
-    return { location, error, asking, request, forget };
+    /** Set a place by hand — the way in for someone who won't share theirs. */
+    const choose = useCallback(({ lat, lon }) => {
+        setError(null);
+        setLocation({ lat: round(lat), lon: round(lon) });
+    }, []);
+
+    return { location, error, asking, request, choose, forget };
 }

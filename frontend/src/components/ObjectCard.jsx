@@ -1,59 +1,9 @@
 import { useState, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { objectImage } from '../data/objectImages';
-import { accentOf } from '../data/categoryStyles';
+import FallbackArt from './FallbackArt';
 import { useNearViewport } from '../hooks/useNearViewport';
 import { useI18n } from '../i18n';
-
-/**
- * Generated cover art for the objects NASA has no usable photograph of —
- * a lit limb in the category's accent over a dark field. Deterministic per
- * object so a card always looks the same, and clearly a designed graphic
- * rather than a failed image.
- */
-export const FallbackArt = ({ object }) => {
-    const { rgb } = accentOf(object.category);
-    // Stable pseudo-random offsets from the id so each card differs slightly
-    const seed = [...object.id].reduce((a, c) => a + c.charCodeAt(0), 0);
-    const cx = 62 + (seed % 18);
-    const cy = 34 + (seed % 11);
-
-    return (
-        <div
-            aria-hidden="true"
-            style={{
-                position: 'absolute',
-                inset: 0,
-                background: `
-                    radial-gradient(120% 120% at ${cx}% ${cy}%, rgba(${rgb},0.30) 0%, rgba(${rgb},0.10) 34%, rgba(0,0,0,0) 68%),
-                    radial-gradient(80% 100% at 8% 96%, rgba(${rgb},0.10) 0%, rgba(0,0,0,0) 60%),
-                    linear-gradient(160deg, #0b0d12 0%, #05070a 100%)
-                `,
-            }}
-        >
-            {/* Terminator arc — reads as a body edge catching light */}
-            <svg
-                viewBox="0 0 200 130" preserveAspectRatio="none"
-                style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', opacity: 0.5 }}
-            >
-                <defs>
-                    <linearGradient id={`fa-${object.id}`} x1="0" y1="0" x2="1" y2="1">
-                        <stop offset="0%"   stopColor={`rgba(${rgb},0.75)`} />
-                        <stop offset="100%" stopColor={`rgba(${rgb},0)`} />
-                    </linearGradient>
-                </defs>
-                <circle
-                    cx={cx * 2} cy={cy * 1.3} r="52"
-                    fill="none" stroke={`url(#fa-${object.id})`} strokeWidth="1.2"
-                />
-                <circle
-                    cx={cx * 2} cy={cy * 1.3} r="78"
-                    fill="none" stroke={`rgba(${rgb},0.14)`} strokeWidth="0.8"
-                />
-            </svg>
-        </div>
-    );
-};
 
 const ObjectCard = ({ object: source }) => {
     const { t, object: localize } = useI18n();
@@ -119,7 +69,8 @@ const ObjectCard = ({ object: source }) => {
                             transition: 'opacity var(--t-slower) var(--ease-out), transform var(--t-slower) var(--ease-out)',
                         }}
                     />}
-                    {/* Legibility scrim — darkest where the text sits. Thins on
+                    {/* Legibility scrim — darkest where the text sits, top and
+                        bottom, and clear between so the picture still shows. Thins on
                         hover (see .object-card-scrim in index.css), so the
                         photograph brightens as the card comes forward. */}
                     <div
@@ -128,7 +79,7 @@ const ObjectCard = ({ object: source }) => {
                         style={{
                             position: 'absolute', inset: 0,
                             background:
-                                'linear-gradient(to top, rgba(0,0,0,0.88) 0%, rgba(0,0,0,0.55) 42%, rgba(0,0,0,0.34) 100%)',
+                                'linear-gradient(to top, rgba(0,0,0,0.90) 0%, rgba(0,0,0,0.68) 42%, rgba(0,0,0,0.30) 66%, rgba(0,0,0,0.72) 100%)',
                             transition: 'opacity var(--t-slow) var(--ease-out)',
                         }}
                     />

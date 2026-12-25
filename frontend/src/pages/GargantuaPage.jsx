@@ -1,5 +1,5 @@
 import { useState, useCallback, useMemo } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
 import { Cpu, Waves, Clapperboard, MoveVertical } from 'lucide-react';
 import Gargantua3D from '../components/Gargantua3D';
 import SceneBack from '../components/SceneBack';
@@ -13,6 +13,7 @@ import {
     GRAV_RADIUS_KM, AU_KM,
 } from '../utils/gargantuaCamera';
 import { useI18n } from '../i18n';
+import { useGoBack } from '../hooks/useGoBack';
 
 // /exotic/gargantua — the black hole from Interstellar, the first of the
 // exotic objects (ExoticPage hands this id to this page, which keeps its own
@@ -31,7 +32,7 @@ const SHOT_KEYS = {
 
 const GargantuaPage = () => {
     const { t, num } = useI18n();
-    const navigate = useNavigate();
+    const goBack = useGoBack();
 
     // ?shot=physical&quality=ultra opens on that shot at that quality, so a
     // view can be linked to. Anything unknown falls back to the defaults.
@@ -111,7 +112,7 @@ const GargantuaPage = () => {
                         onLost={onLost}
                     />
                 )}
-                <SceneBack onClick={() => navigate('/')} />
+                <SceneBack onClick={goBack} />
 
                 {/* The film's own title treatment — thin, wide-tracked capitals —
                     kept on purpose: it is the one page that is a homage. Its
@@ -195,7 +196,7 @@ const GargantuaPage = () => {
                     >
                         <div className="dialog-actions">
                             {failure === 'nowebgl'
-                                ? <button className="action-btn focus-ring" onClick={() => navigate('/')}>{t('nav.back')}</button>
+                                ? <button className="action-btn focus-ring" onClick={goBack}>{t('nav.back')}</button>
                                 : <button className="action-btn focus-ring" onClick={retryLower}>{t('gargantua.retryLower')}</button>}
                         </div>
                     </SceneDialog>

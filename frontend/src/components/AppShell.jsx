@@ -46,6 +46,7 @@ const TAB_ICONS = {
 // page doesn't offer, is Gargantua (utils/exoticScenes.js resolveExotic).
 const EXOTIC_TITLES = {
     gargantua: 'gargantua.title', wormhole: 'exotic.wormhole.title', binary: 'exotic.binary.title',
+    tde: 'exotic.tde.title', wr104: 'exotic.wr104.title',
 };
 const exoticTitleKey = (pathname) => EXOTIC_TITLES[pathname.split('/')[2]] ?? EXOTIC_TITLES.gargantua;
 
@@ -166,7 +167,9 @@ const AppShell = ({ children }) => {
         return () => clearTimeout(timer);
     }, [menuCoachSeen, onHome, tipsHeld]);
 
-    const showMenuCoach = menuCoachArmed && !menuCoachSeen && onHome && !tipsHeld && !searchOpen;
+    const showMenuCoach = menuCoachArmed && !menuCoachSeen && onHome && !tipsHeld && !searchOpen
+        // Scrolled down it sat on the catalog's own heading
+        && !scrolled;
 
     useEffect(() => {
         if (!showMenuCoach) { setMenuCoachRect(null); return undefined; }
@@ -227,6 +230,7 @@ const AppShell = ({ children }) => {
         }
     };
     const searchRef = useRef(null);
+    const searchButtonRef = useRef(null);
     const navRef = useRef(null);
 
     useEffect(() => {
@@ -265,6 +269,7 @@ const AppShell = ({ children }) => {
     const searchButton = (
         <button
             key="search"
+            ref={searchButtonRef}
             onClick={() => setSearchOpen(v => !v)}
             aria-label={searchOpen ? t('nav.searchClose') : t('nav.search')}
             aria-expanded={searchOpen}
@@ -304,7 +309,11 @@ const AppShell = ({ children }) => {
                     pointerEvents: 'none',
                     background: scrolled
                         ? 'linear-gradient(to bottom, rgba(3,5,9,0.92) 0%, rgba(3,5,9,0.72) 55%, rgba(3,5,9,0) 100%)'
-                        : 'none',
+                        // On a phone a focused body has the Sun up in this
+                        // corner, right behind the wordmark.
+                        : isMobile && focusedId
+                            ? 'linear-gradient(to bottom, rgba(3,5,9,0.88) 0%, rgba(3,5,9,0.62) 60%, rgba(3,5,9,0) 100%)'
+                            : 'none',
                     backdropFilter: scrolled ? 'var(--blur-scrim)' : 'none',
                     WebkitBackdropFilter: scrolled ? 'var(--blur-scrim)' : 'none',
                     transition: 'background var(--t-slow) var(--ease-out), backdrop-filter var(--t-slow) var(--ease-out)',
@@ -315,6 +324,7 @@ const AppShell = ({ children }) => {
                     wordmark steps aside for it. */}
                 {!(searchOpen && isMobile) && (
                 <div
+                    data-label-yield
                     className="flex items-center gap-1.5 flex-shrink-0"
                     style={{ visibility: logoHeld ? 'hidden' : 'visible' }}
                 >
@@ -350,10 +360,11 @@ const AppShell = ({ children }) => {
                         title={t('nav.whatsNew')}
                         className="focus-ring rounded"
                         style={{
-                            background: 'none', border: 'none', padding: '2px 3px', margin: '-2px -3px',
-                            fontSize: 'var(--fs-micro)', fontWeight: 600, letterSpacing: 'var(--tr-wide)',
+                            background: 'none', border: 'none', padding: '0 4px', margin: '0 -4px',
+                            minHeight: 24, display: 'inline-flex', alignItems: 'center',
+                            fontSize: 'var(--fs-label)', fontWeight: 600, letterSpacing: 'var(--tr-wide)',
                             lineHeight: 1,
-                            color: 'rgba(255,255,255,0.36)',
+                            color: 'var(--text-tertiary)',
                             textShadow: '0 1px 6px rgba(0,0,0,0.9)',
                             fontVariantNumeric: 'tabular-nums',
                             pointerEvents: 'auto', cursor: 'pointer',
@@ -379,6 +390,7 @@ const AppShell = ({ children }) => {
 
                 <div
                     ref={searchRef}
+                    data-label-yield
                     className="flex items-center gap-2"
                     style={{ pointerEvents: 'auto', ...(searchOpen && isMobile ? { flex: 1 } : {}) }}
                 >
@@ -397,7 +409,13 @@ const AppShell = ({ children }) => {
                     )}
                     {searchOpen && (
                         <div className="animate-fade-in" style={{ width: isMobile ? '100%' : 'clamp(200px, 52vw, 340px)' }}>
-                            <ObjectSearch autoFocus onClose={() => setSearchOpen(false)} />
+                            <ObjectSearch
+                                autoFocus
+                                onClose={(why) => {
+                                    setSearchOpen(false);
+                                    if (why === 'escape') searchButtonRef.current?.focus();
+                                }}
+                            />
                         </div>
                     )}
                     {/* Desktop: the row of controls is a dock — each swells as
