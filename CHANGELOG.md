@@ -16,6 +16,49 @@ Every release is a commit titled with its version. The version in
 
 ---
 
+## 6.1.0
+
+**The torn-apart star and WR 104, done again from the physics up.** Both had
+the right idea and a poor picture. The disruption's star left a ghost behind,
+its disk was a handful of loose arcs, "Close in" went black, and the phase in
+the corner ran backwards. WR 104 showed two turns of a spiral that has dozens,
+with ripples between them that aren't there.
+
+*The disruption.* The star now takes seven seconds to fall in rather than two,
+fills the frame as it does, and becomes its own debris: the stream starts as
+the star's shape and draws out from it. The stream is a lattice of 1401 × 5
+orbits spaced by when they come back, drawn by the GPU, with threads that run
+along it because every point remembers where in the star it came from. It
+swings round the hole, meets itself where the precession says it should (74 M
+out), and that collision is an event: a white-hot knot and a fan of gas, as
+bright as the energy lost there. What it leaves is a proper accretion disk,
+spreading by the viscous diffusion equation and draining into the hole, white
+inside and amber at its rim. The camera and clock are now one script in six
+beats, so something is always in frame.
+
+*WR 104.* The default is a new mid-infrared view: three bands, so colour is
+temperature, and a dozen turns running from blue-white through gold to deep red. It
+is a prediction, not a photograph, and is labelled as one. The Keck view it
+replaces is still there. Two new shots: the engine room, where the stars' winds
+meet in a shock, and a pull-back from there to the whole spiral, which any
+press, wheel or key stops.
+
+*What was wrong with the ripples.* Steps longer than the dust is thick. The
+usual cure, jittering the first step, did nothing (1.01 of 255 against 1.04);
+capping the step did. The march now jumps from shell to shell by the spiral's
+own phase, and agrees with one eight times finer to about 2 of 255.
+
+*Speed.* Rays through the disruption take steps two and a half times longer
+for the same picture, now that nothing thin is met by chance between them.
+WR 104's dust is drawn at a fraction of the screen's resolution under stars at
+full. Gargantua, the wormhole and the binary are untouched.
+
+Still modelled, and the credits say so: the collision and the disk's
+temperature in one, the stars' masses, the dust's clumps and the brightness of
+its far turns in the other.
+
+---
+
 ## 6.0.4
 
 **Labels keep off the Sun's flare, and moons get half the fill light.** In the two compressed layouts, Venus and Earth could still print their names

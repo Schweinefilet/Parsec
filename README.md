@@ -921,17 +921,49 @@ built.
   apart) and the 34 AU dust-free middle are Tuthill et al. (2008)'s; the
   cone's half-angle is Eichler & Usov (1993)'s fit to the wind momentum
   ratio η, which the drawer's slider sets; the cone trails the orbit by
-  atan(v_orbit/v_wind), about 5°. The dust cools as r^−0.4 from 1500 K and is
-  drawn as its 2.2 µm glow (Planck at 6540 K / T), log-stretched into the
-  black-red-white false colour infrared images are shown in, clumped by
-  noise fixed to each parcel's departure time and angle round the cone so the
-  clumps fly out with it (that noise is a baked texture, so the clock wraps
-  after `CLUMP_PERIODS` orbits, where it repeats). Marched only where the ray
-  is inside the dust's wedge, sphere-traced through the gap between turns
-  with the spiral's own winding rate as the speed limit. The tests pin the
-  wind speed, the spacing, the cone fit, the dust's position against
-  `spiralCrossings` and the pattern's rotation once per orbit. The stars'
-  masses are assumed (10 and 20 suns); only the separation they imply shows.
+  atan(v_orbit/v_wind), about 5°. The dust cools as r^−0.4 from 1500 K,
+  clumped by noise fixed to each parcel's departure time and angle round the
+  cone, so the clumps fly out with it, some thrown a little ahead of the rest
+  and some condensing later (that noise is baked, so the clock wraps after
+  `CLUMP_PERIODS` orbits, where it repeats).
+
+  *Two views of it.* "Mid-infrared", the default, is a prediction and is
+  labelled as one: Planck's law in three bands (`MID_BANDS`, `midInfrared`)
+  mapped to blue, green and red, so a turn's colour is its temperature. The
+  fall in brightness with distance is part taken out (`KEEP_FALL`) and the
+  ratios between bands are drawn out (`stretch()` in the shader), or only the
+  first two turns would show; the credit says both. "Keck" is the 2.2 µm glow
+  alone, log-stretched into the black-red-white false colour those images are
+  shown in, and shows what Keck saw: about two turns.
+
+  *The march* (`PINWHEEL_DUST_FRAG`). The shell is far thinner than any even
+  step worth taking, and steps longer than it is thick are what drew ripples
+  between the turns: with the steps capped at its thickness the difference
+  from an 8× finer march fell from 1.00 to 0.12 of 255, where jittering the
+  first step did nothing. So a ray goes from shell to shell instead: a point's
+  phase round the orbit says how far off the next one is, `hop` is bounded by
+  how fast that phase can change, and a jump that lands in or past a shell is
+  taken back half way. Through a shell it takes a few steps, the
+  Gaussian integrated exactly along a curve through both ends. Two traps: a
+  ray skimming a turn's edge has no rate of change for a moment, so the
+  winding's own curvature has to be in the bound (left out, it draws hatching
+  along every rim); and a long step has to read the clumps averaged over its
+  own length (`parcel()`), or it makes grain. To check it, march the same
+  frame 8× finer and compare: 1.1–2.2 of 255 rms at 1440 × 900.
+  The dust is soft, so it is drawn at a fraction of the screen's resolution
+  (`DUST_PIXELS`, fewer from the side or close in, `dustShare`) and scaled up
+  under stars drawn at full.
+
+  *Close in.* "Engine room" is the two stars themselves and the shock where
+  their winds meet, on Canto, Raga & Wilkin (1996)'s thin-shell form
+  (`shockBow`), its colour a display choice. "Pull back" (`SCRIPTS.pullBack`
+  in `Exotic3D.jsx`, `pullBackPose`) goes from there to the whole spiral,
+  7 to 4300 AU in 15 s at an even rate of e-folds; any press, wheel or key
+  stops it. The tests pin the wind speed, the spacing, the cone fit, the
+  dust's position against `spiralCrossings`, the pattern's rotation once per
+  orbit, the bands' order from hot to cold and the shock's momentum balance.
+  The stars' masses are assumed (10 and 20 suns); only the separation they
+  imply shows.
 - **Ring Nebula** (`utils/planetaryNebula.js`), at `/exotic/ring`. The
   first object that glows in emission lines rather than as a blackbody.
   The shell is a triaxial ellipsoid (O'Dell et al. 2013) with its long axis
@@ -955,38 +987,61 @@ built.
   which aliased into moiré. The tests pin the line colours, the star's
   ionising photon rate (Planck's law above 13.6 eV: about 2×10⁴⁶ s⁻¹), the
   Strömgren radius's closed form and the density's shape.
-- **Tidal disruption** (`utils/tidalDisruption.js`, `utils/debrisRaster.js`),
-  at `/exotic/tde`. A 0.6-sun white dwarf and a 10⁴-sun hole, the pairing
-  Rosswog, Ramirez-Ruiz & Hix (2009) simulated, chosen so the whole event
-  fits one frame at its true size: torn apart at r_t = R*(M/M*)^⅓ ≈ 15 M, its
-  most bound debris back within about 14 minutes from a few hundred M out (a
-  Sun-like star round a supermassive hole swings out fifty times further and
-  takes weeks). The star comes in on a parabolic Schwarzschild orbit,
-  stretched by the tide, and lets go at r_t (or at pericentre, if it only
-  grazes it): the frozen-in approximation. From then on it is a 161 × 7
-  lattice of particles, each on its own exact timelike geodesic in the plane
-  (d²x/dτ² = −x/r³ (1 + 3L²/r²), the Schwarzschild radial equation, stepped
-  in coordinate time with RK4 at a step ∝ r^3/2). The tests hold it to the
-  closed forms: circular orbits at Kepler's coordinate rate, 6πM/p periapsis
-  precession, capture of a parabolic orbit at r_p = 4M, E conserved, and the
-  debris spread ±R*/r_t² in energy with half of it bound. The stream hitting
-  itself is modelled, and says so: a returning particle crossing its
-  circularisation radius (the circular orbit with its angular momentum, about
-  2 r_p) loses part of its radial velocity, keeping its angular momentum, so
-  it settles there, as heat; once round it drifts in. Each frame the
-  particles are drawn into a log-polar float texture over the plane
-  (`debrisRaster.js`: Σ, ΣT, Σv per texel, the chains as soft capsules,
-  ring gas as arcs of its own circle; its tests pin mass conservation), which
-  the ray tracer (Schwarzschild, each ray in its own plane, w'' = 3w² − w)
-  reads with `textureLod` wherever a ray crosses the layer, integrated through its Gaussian thickness like
-  Gargantua's haze, opaque, Doppler-beamed and redshifted. The debris
-  starts at the star's 25,000 K, cools as it stretches, and is clumped the
-  way such streams fragment (Coughlin & Nixon 2015), the clumps fixed to
-  the particles. The clock is a time-lapse: the plunge takes a few seconds,
-  then it ramps to ×110 for the long wait for the debris to come back. The
-  default "Follow it" shot lets the scene set the camera's distance
-  (`tdeFrame`): in on the star, out with the stream, in again for the ring.
-  A scene may also return `fade` (it fades between runs) and a `dispose`.
+- **Tidal disruption** (`utils/tidalDisruption.js`), at `/exotic/tde`. A
+  0.6-sun white dwarf and a 10⁴-sun hole, the pairing Rosswog, Ramirez-Ruiz
+  & Hix (2009) simulated, chosen so the whole event fits one frame at its true
+  size: torn apart at r_t = R*(M/M*)^⅓ ≈ 15 M, its most bound debris back
+  within about 14 minutes from a few hundred M out (a Sun-like star round a
+  supermassive hole swings out fifty times further and takes weeks). The star
+  comes in on a parabolic Schwarzschild orbit, stretched by the tide, and lets
+  go at r_t (or at pericentre, if it only grazes it): the frozen-in
+  approximation. From then on it is a lattice of 1401 × 5 particles, each on
+  its own exact timelike geodesic in the plane (d²x/dτ² = −x/r³ (1 + 3L²/r²),
+  stepped in coordinate time with RK4 at a step ∝ r^3/2). Rows are spaced by
+  when they come back rather than evenly along the star, so the stream that
+  returns has no gaps, and the five threads are let go close together
+  (`HELD`), standing in for the stream's own gravity, which holds it narrow
+  (Kochanek 1994, Coughlin & Nixon 2015) and isn't simulated.
+
+  *The collision* is modelled, and says so. Precession turns each orbit, so
+  the way out crosses the way in: `crossR` and `crossingAngle` follow from a
+  real particle's energy and angular momentum (74 M at β = 1.5). Gas that gets
+  there loses the part of its velocity a head-on meeting would cost, and that
+  power is what lights the flash and the fan of gas thrown off
+  (Lu & Bonnerot 2020). It keeps its angular momentum, circularises, and joins
+  the disk.
+
+  *The disk* (`utils/viscousDisk.js`) is a real one, not particles: rings of
+  mass spreading by the viscous diffusion equation (Lynden-Bell & Pringle
+  1974), fed by whatever circularises, draining into the hole. The tests hold
+  it to the closed form for a spreading ring, to losing no mass but what falls
+  into the hole, and to being hottest at 49/36 of its inner radius once fed
+  steadily. Its temperature is a display mapping
+  (`DISK_KELVIN`): the real one would shine in X-rays. Late debris joins it on
+  arrival (`DISK_CATCHES`), or it lay across it in bars.
+
+  *Drawing it.* The stream is drawn into float textures over ln r × angle, by
+  the GPU where it can blend floats (`utils/debrisGpu.js`) and by
+  `utils/debrisRaster.js` where it can't, from the same list of capsules. The
+  grid zooms in on the debris (`fitRaster`): on the whole plane a young stream
+  is a few texels wide and showed every one. A second texture holds where in
+  the star the gas came from, which is what lets threads run along the stream
+  however it bends; shocked gas goes in a small third. The ray tracer
+  (Schwarzschild, each ray in its own plane, w'' = 3w² − w) meets the plane at
+  exact points, known from the start to be half a turn apart, so its steps can
+  be long (`stepScale` 0.3). The disk's turbulence is read with `textureGrad`
+  and a footprint worked out by hand (`footprint()`), since fine rings seen
+  edge on beat against the pixels otherwise. Rays that pass within two pixels
+  of the photon ring are averaged from six, or it breaks into dots.
+
+  *The camera and the clock* (`utils/tdeDirector.js`). The run is told in
+  beats: approach, tear, flight, collision, build, disk. Each has its own pose
+  and its own time-lapse, the flight's paced by how fast the debris swings and
+  recedes so the camera can stay with it. The fixed shots are framed by it
+  too, wide enough for whatever is happening. Its tests play whole runs and
+  check that the star takes at least 6 s to fall in, that the phases never go
+  back, shallow or deep, and that the camera never jumps. A scene may also return
+  `fade` (it fades between runs) and a `dispose`.
 - **Texture lookups and the D3D compiler.** On Windows, Chrome's WebGL runs
   on ANGLE over Direct3D, whose compiler can't keep a texture lookup with
   implicit derivatives (`texture()`) inside a loop with a dynamic exit or a

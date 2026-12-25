@@ -12,10 +12,21 @@
 // to particle, so the stream stays continuous however far it stretches. Per
 // texel: surface density Σ, and Σ-weighted temperature and velocity (for the
 // Doppler shift), RGBA.
+//
+// `collectCapsules` makes the list of them; two things draw it. On most GPUs
+// utils/debrisGpu.js does, each capsule a quad blended into a float target,
+// at 16 times the texels, with a second target for where in the star each bit
+// of gas came from (its filaments are fixed to that). Here `drawCapsules` does
+// the same sum on the CPU: the fallback for a GPU that can't blend floats, and
+// the reference the tests hold the GPU's arithmetic to (`capsuleAt`).
 
-import { STAR_RADIUS } from './tidalDisruption';
+import { STAR_RADIUS, FREE, RELEASE_HEAT, drawnAt } from './tidalDisruption';
 
 export const RASTER = { width: 256, height: 512, rMin: 2, rMax: 1500 };
+/** The GPU's: four times the CPU's each way. */
+export const GPU_RASTER = { width: 1024, height: 2048, rMin: 2, rMax: 1500 };
+/** And its second one, for shocked gas: each puff covers so much that drawing them all finely took most of a frame. */
+export const PUFF_RASTER = { width: 192, height: 384, rMin: 2, rMax: 1500 };
 
 /** A raster's lookup tables, made once. */
 export function createRaster({ width, height, rMin, rMax } = RASTER) {
@@ -155,66 +166,227 @@ export function debrisTemperature(heat) {
     return 6000 * Math.pow(1 + 2000 * heat, 0.3);
 }
 
+/** What the stream cools to and no further: carbon and oxygen take their electrons back, and the gas stops shining. */
+export const STREAM_FLOOR = 2900;
+/**
+ * The stream's temperature once it is `stretch` times as long as it was: it
+ * starts at the star's and cools as it expands, T ∝ stretch^−0.31, blue-white
+ * through white to dim amber. A gas held in a thread by its own gravity cools
+ * faster than this; the exponent is chosen so the whole run of colour falls
+ * inside the picture.
+ */
+export function streamTemperature(stretch, start) {
+    return Math.max(start * Math.pow(Math.max(stretch, 1), -0.31), STREAM_FLOOR);
+}
+
+/** Numbers per capsule: x0 y0 x1 y1 · width mass T puff · vx vy · s0 s1 c, and spare. */
+export const CAPSULE = 16;
+
+/**
+ * The stretch of the plane, ln r by angle, that a list of capsules lies in: a
+ * star just torn is a speck of the whole, a few texels long, and its edge showed
+ * every one of them.
+ */
+export function fitRaster(list, { width, height, rMin, rMax } = GPU_RASTER) {
+    const d = list.data, whole = { lnMin: Math.log(rMin), lnMax: Math.log(rMax), mid: 0, span: 2 * Math.PI };
+    if (!list.count) return whole;
+    let mx = 0, my = 0, lo = Infinity, hi = 0;
+    for (let i = 0, o = 0; i < list.count; i++, o += CAPSULE) {
+        const r = Math.hypot(d[o], d[o + 1]) || 1, w = 2.4 * d[o + 4];
+        mx += d[o] / r; my += d[o + 1] / r;
+        lo = Math.min(lo, r - w);
+        hi = Math.max(hi, r + w);
+    }
+    const mid = Math.atan2(my, mx);
+    let half = 0;
+    for (let i = 0, o = 0; i < list.count; i++, o += CAPSULE) {
+        const a = Math.atan2(d[o + 1], d[o]) - mid, r = Math.hypot(d[o], d[o + 1]) || 1;
+        half = Math.max(half, Math.abs(a - 2 * Math.PI * Math.round(a / (2 * Math.PI))) + (2.4 * d[o + 4]) / r);
+    }
+    const lnLo = Math.log(Math.max(lo * 0.94, rMin)), lnHi = Math.log(Math.min(Math.max(hi * 1.06, 2 * rMin), rMax));
+    // Finer than this shows nothing more of a star's breadth, and costs.
+    const texel = (STAR_RADIUS / 12) * Math.exp(-0.5 * (lnLo + lnHi));
+    const pad = Math.max(width * texel - (lnHi - lnLo), 0) / 2;
+    return {
+        lnMin: Math.max(lnLo - pad, whole.lnMin),
+        lnMax: Math.min(lnHi + pad, whole.lnMax),
+        mid,
+        span: Math.min(Math.max(2.12 * half, height * texel), 2 * Math.PI),
+    };
+}
+
+/**
+ * Every capsule of the event's debris, as a flat list: `out` is reused if
+ * given. Returns { data, count }. Each particle gives half its mass to the
+ * link either side of it; where a link has parted (its ends have gone separate
+ * ways) that half is a short streak along the particle's own path instead, so
+ * all the mass is always drawn.
+ *
+ * s and c are where the gas came from: along the star (0 nearest the hole
+ * to 1) and across it (−1 to 1). `puff` is 0 in the cold thin stream, 1 in gas
+ * that has been through a shock and swollen; those go on the list `puffs`,
+ * if that is given, instead.
+ */
+export function collectCapsules(ev, out = { data: new Float32Array(0), count: 0 }, puffs = out) {
+    out.count = 0;
+    puffs.count = 0;
+    if (ev.released == null) return out;
+    const { nAlong, nAcross, state: s, alive, weight, heat, E, shocked, spacing, along: place } = ev;
+    const at = out.at = drawnAt(ev, out.at?.length === ev.n * 2 ? out.at : undefined);
+    for (const l of [out, puffs]) if (!l.data.length) l.data = new Float32Array(ev.n * 2 * CAPSULE);
+    const start = debrisTemperature(RELEASE_HEAT);
+    // Chains are about the star's diameter / nAcross apart, give or take
+    // the tide; each is drawn wide enough that they merge into one ribbon.
+    const w0 = (2.2 * STAR_RADIUS) / nAcross;
+    // Tapering to the star's own two ends.
+    const thin = (k) => w0 * Math.max(2 * Math.sqrt(place[k % nAlong] * (1 - place[k % nAlong])), 0.2);
+    const put = (x0, y0, x1, y1, w, m, T, puff, vx, vy, s0, s1, c) => {
+        const to = puff === 1 ? puffs : out;
+        const o = to.count * CAPSULE;
+        if (o + CAPSULE > to.data.length) {
+            const more = new Float32Array(to.data.length * 2);
+            more.set(to.data);
+            to.data = more;
+        }
+        const d = to.data;
+        d[o] = x0; d[o + 1] = y0; d[o + 2] = x1; d[o + 3] = y1;
+        d[o + 4] = w; d[o + 5] = m; d[o + 6] = T; d[o + 7] = puff;
+        d[o + 8] = vx; d[o + 9] = vy; d[o + 10] = s0; d[o + 11] = s1; d[o + 12] = c;
+        to.count++;
+    };
+    // The gap to the chains either side, square to the way it is going: as the
+    // chains draw apart each is drawn wider, so they stay one ribbon.
+    const girth = (k, dx, dy, r) => {
+        const ok = (m) => m >= 0 && m < ev.n && alive[m] === FREE && weight[m] > 0 && !shocked[m];
+        const p = ok(k + nAlong) ? k + nAlong : k, q = ok(k - nAlong) ? k - nAlong : k;
+        if (p === q) return thin(k);
+        const gap = Math.abs((at[2 * p] - at[2 * q]) * dy - (at[2 * p + 1] - at[2 * q + 1]) * dx) / (Math.hypot(dx, dy) || 1);
+        return Math.min(Math.max((0.85 * gap * nAlong) / (p - q), thin(k)), 0.12 * r);
+    };
+    const temp = (k, stretch) => streamTemperature(stretch, start) + debrisTemperature(heat[k]) - 6000;
+    // d(x, y)/dt = u (1 − 2/r) / E.
+    const slow = (k, r) => (1 - 2 / r) / E[k];
+    // A particle on its own: a stretch of its path, bent as the hole bends it,
+    // soft at the ends.
+    const TAPER = [0.27, 0.46, 0.27];
+    const streak = (k, m, along, across) => {
+        const x = at[2 * k], y = at[2 * k + 1], r = Math.hypot(x, y);
+        const f = slow(k, r), vx = s[4 * k + 2] * f, vy = s[4 * k + 3] * f;
+        const v = Math.hypot(vx, vy) || 1;
+        const T = temp(k, shocked[k] ? 60 : 900);
+        const h = ((shocked[k] ? 0.5 : 0.3) * r) / v, g = -0.5 / (r * r * r);
+        const path = (t) => [x * (1 + g * t * t) + vx * t, y * (1 + g * t * t) + vy * t];
+        let [px, py] = path(-h);
+        TAPER.forEach((share, i) => {
+            const [nx, ny] = path(h * (-1 + (2 * (i + 1)) / TAPER.length));
+            const l = Math.hypot(nx - px, ny - py) || 1;
+            put(px, py, nx, ny, (shocked[k] ? 0.3 : 0.012) * r + thin(k), m * share, T, shocked[k] ? 1 : 0.5, (v * (nx - px)) / l, (v * (ny - py)) / l, along, along, across);
+            px = nx; py = ny;
+        });
+    };
+    // Catmull–Rom from b to c, with a and e the neighbours beyond.
+    const curve = (a, b, c, e, t) => 0.5 * (2 * b + (c - a) * t + (2 * a - 5 * b + 4 * c - e) * t * t + (3 * b - a - 3 * c + e) * t * t * t);
+    // In (ln r, angle), where a stream swinging round the hole is close to
+    // straight; angles measured from `ref` so they don't jump.
+    const polar = (k, ref) => {
+        const x = at[2 * k], y = at[2 * k + 1], a = Math.atan2(y, x);
+        return [Math.log(Math.hypot(x, y)), ref + Math.atan2(Math.sin(a - ref), Math.cos(a - ref))];
+    };
+    for (let c = 0; c < nAcross; c++) {
+        const across = -1 + (2 * c + 1) / nAcross;
+        let joined = false; // was the link before this particle drawn
+        for (let i = 0; i < nAlong; i++) {
+            const a = c * nAlong + i, b = a + 1;
+            const along = place[i];
+            const here = alive[a] === FREE && weight[a] > 0;
+            let link = false;
+            if (here && i < nAlong - 1 && alive[b] === FREE && weight[b] > 0 && shocked[a] === shocked[b]) {
+                const x0 = at[2 * a], y0 = at[2 * a + 1], x1 = at[2 * b], y1 = at[2 * b + 1];
+                const r0 = Math.hypot(x0, y0), r1 = Math.hypot(x1, y1);
+                const len = Math.hypot(x1 - x0, y1 - y0);
+                // Neighbours that have gone separate ways are no longer one stream.
+                if (!shocked[a] && (len < 10 || (Math.abs(Math.log(r0 / r1)) < 1.1 && x0 * x1 + y0 * y1 > -0.6 * r0 * r1))) {
+                    link = true;
+                    const T = 0.5 * (temp(a, len / spacing[a]) + temp(b, len / spacing[a]));
+                    const fa = slow(a, r0), fb = slow(b, r1);
+                    // The ends of a chain have no link beyond to give their other half to.
+                    const m = 0.5 * (weight[a] * (i ? 1 : 2) + weight[b] * (i < nAlong - 2 ? 1 : 2));
+                    // Long links bend: a few straight pieces along a smooth curve.
+                    const parts = Math.min(Math.ceil(len / (0.08 * Math.min(r0, r1) + 0.2)), 18);
+                    const beyond = (k, x, y) => alive[k] === FREE && !shocked[k] && Math.hypot(at[2 * k] - x, at[2 * k + 1] - y) < 3 * len;
+                    const A = polar(a, Math.atan2(y0, x0)), B = polar(b, A[1]);
+                    const P = i > 0 && beyond(a - 1, x0, y0) ? polar(a - 1, A[1]) : A;
+                    const Q = i < nAlong - 2 && beyond(b + 1, x1, y1) ? polar(b + 1, B[1]) : B;
+                    const wa = girth(a, x1 - x0, y1 - y0, r0), wb = girth(b, x1 - x0, y1 - y0, r1);
+                    let px = x0, py = y0;
+                    for (let k = 1; k <= parts; k++) {
+                        const t = k / parts;
+                        let nx = x1, ny = y1;
+                        if (k < parts) {
+                            const r = Math.exp(curve(P[0], A[0], B[0], Q[0], t)), g = curve(P[1], A[1], B[1], Q[1], t);
+                            nx = r * Math.cos(g); ny = r * Math.sin(g);
+                        }
+                        const tm = (k - 0.5) / parts;
+                        put(px, py, nx, ny, (1 - tm) * wa + tm * wb, m / parts, T, 0,
+                            (1 - tm) * s[4 * a + 2] * fa + tm * s[4 * b + 2] * fb,
+                            (1 - tm) * s[4 * a + 3] * fa + tm * s[4 * b + 3] * fb,
+                            along + ((k - 1) / parts) * (place[i + 1] - along), along + t * (place[i + 1] - along), across);
+                        px = nx; py = ny;
+                    }
+                }
+            }
+            if (here) {
+                if (!link && i < nAlong - 1) streak(a, 0.5 * weight[a], along, across);
+                if (!joined && i) streak(a, 0.5 * weight[a], along, across);
+            }
+            joined = link;
+        }
+    }
+    return out;
+}
+
+/** A capsule is never drawn thinner than about this many texels, or it breaks into dots. */
+export const MIN_TEXELS = 0.6;
+
+/** Draw a list of capsules on the CPU. */
+export function drawCapsules(R, list) {
+    const d = list.data;
+    for (let k = 0; k < list.count; k++) {
+        const o = k * CAPSULE;
+        const rm = 0.5 * (Math.hypot(d[o], d[o + 1]) + Math.hypot(d[o + 2], d[o + 3]));
+        addCapsule(R, d[o], d[o + 1], d[o + 2], d[o + 3], Math.max(d[o + 4], MIN_TEXELS * rm * R.dLn),
+            d[o + 5], d[o + 6], d[o + 8], d[o + 9]);
+    }
+    return R;
+}
+
+/**
+ * One capsule's Σ at one point: what the GPU's fragment shader works out
+ * (utils/debrisGpu.js), written the same way, so that addCapsule() can be
+ * checked against it point by point.
+ */
+export function capsuleAt(x, y, x0, y0, x1, y1, w, mass) {
+    const dx = x1 - x0, dy = y1 - y0, len = Math.hypot(dx, dy);
+    if (len < 0.05 * w) return (mass / (Math.PI * w * w)) * Math.exp(-((x - x0) ** 2 + (y - y0) ** 2) / (w * w));
+    const p = ((x - x0) * dx + (y - y0) * dy) / len;
+    const q = ((x - x0) * dy - (y - y0) * dx) / len;
+    const half = (v) => {
+        // ½(1 + erf v), Winitzki's form: within 1.3e-4 of it.
+        const v2 = v * v, k = 0.147;
+        const e = Math.sqrt(1 - Math.exp((-v2 * (4 / Math.PI + k * v2)) / (1 + k * v2)));
+        return 0.5 * (1 + (v < 0 ? -e : e));
+    };
+    return (mass / (len * w * Math.sqrt(Math.PI))) * Math.exp(-(q * q) / (w * w)) * (half(p / w) - half((p - len) / w));
+}
+
 /**
  * Draw the whole event's debris. `ev` is a utils/tidalDisruption.js event
  * after its release; nothing is drawn before it.
  */
-export function rasterizeDebris(R, ev) {
+export function rasterizeDebris(R, ev, list, puffShare = 1) {
     R.data.fill(0);
-    if (ev.released == null) return R;
-    const { nAlong, nAcross, state: s, alive, weight, heat, E } = ev;
-    // Chains are about the star's diameter / nAcross apart; each is drawn
-    // a little wider than that so they merge into one ribbon.
-    const w0 = (2.2 * STAR_RADIUS) / nAcross;
-    const vel = (k, r) => {
-        // d(x, y)/dt = u (1 − 2/r) / E.
-        const f = (1 - 2 / r) / E[k];
-        return [s[4 * k + 2] * f, s[4 * k + 3] * f];
-    };
-    // Gas that has gone round: no longer a stream, its chain neighbours
-    // anywhere on the ring. Each is drawn as a short arc of its own circle,
-    // a few capsules long, and the arcs overlap into a ring.
-    const round = (k) => ev.returning[k] && ev.passes[k] >= 3;
-    const ARC = 0.66; // radians
-    const PIECES = 3;
-    for (let k = 0; k < ev.n; k++) {
-        if (alive[k] !== 1 || !round(k)) continue;
-        const x = s[4 * k], y = s[4 * k + 1];
-        const r = Math.hypot(x, y);
-        const a0 = Math.atan2(y, x);
-        // Which way round it goes.
-        const turn = Math.sign(x * s[4 * k + 3] - y * s[4 * k + 2]) || 1;
-        const [vx, vy] = vel(k, r);
-        // The velocity turns with the arc; Doppler needs it per piece.
-        const v = Math.hypot(vx, vy);
-        const T = debrisTemperature(heat[k]);
-        for (let p = 0; p < PIECES; p++) {
-            const b0 = a0 + turn * ARC * (p / PIECES - 0.5);
-            const b1 = a0 + turn * ARC * ((p + 1) / PIECES - 0.5);
-            const bm = 0.5 * (b0 + b1);
-            addCapsule(R, r * Math.cos(b0), r * Math.sin(b0), r * Math.cos(b1), r * Math.sin(b1),
-                w0 + 0.06 * r, weight[k] / PIECES, T, -turn * v * Math.sin(bm), turn * v * Math.cos(bm));
-        }
-    }
-    for (let c = 0; c < nAcross; c++) {
-        for (let i = 0; i < nAlong - 1; i++) {
-            const a = c * nAlong + i, b = a + 1;
-            if (alive[a] !== 1 || alive[b] !== 1 || round(a) || round(b)) continue;
-            const x0 = s[4 * a], y0 = s[4 * a + 1], x1 = s[4 * b], y1 = s[4 * b + 1];
-            const r0 = Math.hypot(x0, y0), r1 = Math.hypot(x1, y1);
-            const len = Math.hypot(x1 - x0, y1 - y0);
-            // Neighbours that have gone separate ways (one shocked round,
-            // one still on its way out) are no longer one stream.
-            if (len > Math.max(10, 0.6 * Math.min(r0, r1))) continue;
-            const rm = 0.5 * (r0 + r1);
-            // Never thinner than about a texel.
-            const w = Math.max(w0, 0.6 * rm * R.dLn);
-            const mass = 0.5 * (weight[a] + weight[b]);
-            const T = debrisTemperature(0.5 * (heat[a] + heat[b]));
-            const [va, wa] = vel(a, r0);
-            const [vb, wb] = vel(b, r1);
-            addCapsule(R, x0, y0, x1, y1, w, mass, T, 0.5 * (va + vb), 0.5 * (wa + wb));
-        }
-    }
-    return R;
+    const all = collectCapsules(ev, list);
+    // Shocked gas has no raster of its own here, to be drawn more faintly from.
+    if (puffShare !== 1) for (let i = 0; i < all.count; i++) if (all.data[i * CAPSULE + 7] === 1) all.data[i * CAPSULE + 5] *= puffShare;
+    return drawCapsules(R, all);
 }

@@ -34,7 +34,7 @@ export const EXOTIC = {
         exposure: 1.4,
         shots: {
             approach: { dist: 7, el: 6 * DEG, fov: 60 * DEG },
-            through: { dist: 14, el: 4 * DEG, fov: 70 * DEG, scripted: true },
+            through: { dist: 14, el: 4 * DEG, fov: 70 * DEG, scripted: 'traverse', then: 'far' },
             far: { dist: -7, el: 6 * DEG, fov: 60 * DEG, turn: Math.PI },
         },
         shotOrder: ['approach', 'through', 'far'],
@@ -87,20 +87,28 @@ export const EXOTIC = {
         start: { dist: 420, az: -0.9, el: 60 * DEG, fov: 40 * DEG },
     },
     wr104: {
-        // In AU. Marched, sphere-traced through the space between the turns.
-        base: { stepScale: 0.02, maxSteps: 420 },
-        minDist: 120, maxDist: 4000,
-        exposure: 1.0,
-        sky: { milkyWay: 0.04 },
+        // In AU. The dust is marched, each step sized to the shell it is in.
+        base: { stepScale: 1, maxSteps: 640 },
+        minDist: 5, maxDist: 6000,
+        // Its shots run from among the stars to outside the whole spiral.
+        logZoom: true,
+        exposure: 0.95,
+        bloom: { strength: 0.22, radius: 0.45, threshold: 1.0 },
+        // The system lies in Sagittarius, in front of the galaxy's middle: its
+        // bright core is behind the spiral as seen from above, where Earth is.
+        sky: { euler: [0, -Math.PI / 2 + 0.12, 0.2], milkyWay: 0.13 },
         shots: {
-            // Nearly face-on, as Keck sees it.
-            earth: { dist: 1500, el: 84 * DEG, fov: 46 * DEG },
-            tilted: { dist: 1500, el: 32 * DEG, fov: 46 * DEG },
-            edge: { dist: 1600, el: 2 * DEG, fov: 44 * DEG },
-            close: { dist: 260, el: 55 * DEG, fov: 55 * DEG },
+            // The whole spiral in the mid-infrared, nearly face-on as we see it.
+            wide: { dist: 4300, el: 78 * DEG, fov: 46 * DEG, set: { view: 'mid' } },
+            earth: { dist: 900, el: 84 * DEG, fov: 46 * DEG, set: { view: 'keck' } },
+            tilted: { dist: 2500, keck: 950, el: 27 * DEG, fov: 48 * DEG },
+            edge: { dist: 2700, keck: 950, el: 3 * DEG, fov: 46 * DEG },
+            close: { dist: 290, el: 48 * DEG, fov: 55 * DEG },
+            engine: { dist: 8.5, el: 24 * DEG, fov: 50 * DEG },
+            pullback: { dist: 8.5, el: 24 * DEG, fov: 50 * DEG, scripted: 'pullBack', then: 'wide', set: { view: 'mid' } },
         },
-        shotOrder: ['earth', 'tilted', 'edge', 'close'],
-        start: { dist: 2600, az: 0.5, el: 70 * DEG, fov: 40 * DEG },
+        shotOrder: ['wide', 'earth', 'tilted', 'edge', 'close', 'engine', 'pullback'],
+        start: { dist: 5600, az: 0.5, el: 64 * DEG, fov: 40 * DEG },
     },
     ring: {
         // In thousands of AU. Marched; `stepScale` scales its steps.
@@ -120,12 +128,19 @@ export const EXOTIC = {
     },
     tde: {
         // In M: Kerr at a = 0, which keeps every ray in a plane.
-        base: { stepScale: 0.12, maxSteps: 800 },
-        minDist: 14, maxDist: 1500,
-        exposure: 0.85,
+        base: { stepScale: 0.3, maxSteps: 400 },
+        minDist: 5, maxDist: 1500,
+        // The camera may look at things other than the hole, so the distance
+        // alone doesn't keep it out of trouble: never nearer the hole than this.
+        keepOut: 9,
+        exposure: 0.72,
+        // A glare that hugs the gas. The usual bloom filled the shadow with light.
+        bloom: { strength: 0.16, radius: 0.35, threshold: 1.1 },
+        sky: { euler: [0.3, 0.1, 0], milkyWay: 0.28 },
         shots: {
-            // Framed by the scene as it goes (exoticSceneSetup.js tdeFrame).
-            follow: { dist: 300, el: 55 * DEG, fov: 50 * DEG, follow: true },
+            // Directed beat by beat (utils/tdeDirector.js); the rest keep these
+            // and widen when the debris is outside them.
+            follow: { dist: 58, el: 9.5 * DEG, fov: 50 * DEG, follow: true },
             above: { dist: 170, el: 72 * DEG, fov: 50 * DEG },
             tilted: { dist: 120, el: 20 * DEG, fov: 52 * DEG },
             close: { dist: 44, el: 9 * DEG, fov: 62 * DEG },
@@ -147,6 +162,9 @@ export const EXOTIC = {
         start: { dist: 4.5, az: -1.2, el: 36 * DEG, fov: 46 * DEG },
     },
 };
+
+/** The bloom round what is bright, unless an object says otherwise (Exotic3D.jsx). */
+export const DEFAULT_BLOOM = { strength: 0.5, radius: 0.8, threshold: 1.4 };
 
 /** How the sky is turned (XYZ Euler) and how bright its Milky Way is, unless an object says otherwise. */
 export const DEFAULT_SKY = { euler: [1.05, 0.35, 0.6], milkyWay: 0.03 };

@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
     STAR_RADIUS, M_KM, tidalRadius, parabolicL, circularL, circularE, constants, advance, energySpread,
     mostBoundA, mostBoundPeriod, shockRadial, circularisationRadius, createEvent, stepEvent, debrisBudget, tidalStretch,
+    apsidalAngle, apsides, crossingOrbit, eccentricity, alongStar, drawnAt, debrisShape, FREE,
 } from './tidalDisruption';
 
 // A particle on a circular orbit at r, moving counter-clockwise from +x.
@@ -142,5 +143,75 @@ describe('tidal disruption', () => {
         expect(tidalStretch(1000, 15)).toBeCloseTo(1, 4);
         expect(tidalStretch(15, 15)).toBeCloseTo(1.8, 12);
         expect(tidalStretch(30, 15)).toBeLessThan(tidalStretch(20, 15));
+    });
+
+    it('works out how far an orbit turns: Kepler’s half turn, plus Einstein’s 3πM/p', () => {
+        // The exact E and L of an orbit from p/(1 + e) to p/(1 − e).
+        const p = 1500, e = 0.5;
+        const E = Math.sqrt(((p - 2) ** 2 - 4 * e * e) / (p * (p - 3 - e * e))), L = p / Math.sqrt(p - 3 - e * e);
+        const { rp, ra } = apsides(E, L);
+        expect(rp).toBeCloseTo(p / (1 + e), 6);
+        expect(ra).toBeCloseTo(p / (1 - e), 5);
+        // To second order in M/p.
+        const extra = ((3 * Math.PI) / p) * (1 + (18 + e * e) / (4 * p));
+        expect((apsidalAngle(E, L, ra) - Math.PI) / extra).toBeCloseTo(1, 3);
+        expect(eccentricity(E, L)).toBeCloseTo(e, 2);
+        expect(eccentricity(circularE(30), circularL(30))).toBeCloseTo(0, 6);
+    });
+
+    it('has the stream meet itself where it has turned by half a turn, closer in for a deeper dive', () => {
+        let last = Infinity;
+        for (const beta of [1, 1.5, 2, 2.5, 3]) {
+            const E = 1 - 0.8 * energySpread(), L = parabolicL(tidalRadius() / beta);
+            const r = crossingOrbit(E, L);
+            expect(apsidalAngle(E, L, r)).toBeCloseTo(Math.PI, 6);
+            expect(r).toBeLessThan(last);
+            expect(r).toBeGreaterThan(apsides(E, L).rp);
+            last = r;
+        }
+    });
+
+    it('sends the debris back into itself at that radius, and builds a disk without losing any of it', () => {
+        const ev = createEvent(1.5, { nAlong: 801, nAcross: 3 });
+        let first = null;
+        for (let n = 0; n < 2400; n++) {
+            stepEvent(ev, ev.released == null ? 4 : 40);
+            if (ev.released == null) continue;
+            if (!first && ev.flash.since != null) first = Math.hypot(ev.flash.x, ev.flash.y);
+            if (n % 100 === 0) {
+                const b = debrisBudget(ev);
+                expect(b.bound + b.leaving + b.swallowed).toBeCloseTo(1, 12);
+            }
+        }
+        expect(first / ev.crossR).toBeGreaterThan(0.8);
+        expect(first / ev.crossR).toBeLessThan(1.25);
+        expect(ev.flash.energy).toBeGreaterThan(0);
+        expect(debrisBudget(ev).disk).toBeGreaterThan(0.03);
+        // Late on, nothing that has been through the shock is still going round alone.
+        let alone = 0;
+        for (let k = 0; k < ev.n; k++) if (ev.alive[k] === FREE && ev.shocked[k]) alone += ev.weight[k];
+        expect(alone).toBeLessThan(1e-3);
+    });
+
+    it('lets the star go in the shape it was drawn in, and closes it up into a thin stream', () => {
+        const ev = createEvent(1.5);
+        while (ev.released == null) stepEvent(ev, 2);
+        const r = Math.hypot(ev.cm[0], ev.cm[1]), st = tidalStretch(r, ev.rt);
+        const shape = debrisShape(ev);
+        expect(Math.hypot(shape.x - ev.cm[0], shape.y - ev.cm[1])).toBeLessThan(0.1 * STAR_RADIUS);
+        expect(shape.long / (STAR_RADIUS * st)).toBeCloseTo(1, 0.8);
+        expect(shape.wide / (STAR_RADIUS / Math.sqrt(st))).toBeCloseTo(1, 0.8);
+        for (let k = 0; k < 40; k++) stepEvent(ev, 10);
+        const at = drawnAt(ev);
+        for (let k = 0; k < ev.n; k += 97) {
+            expect(at[2 * k]).toBe(ev.state[4 * k]);
+            expect(at[2 * k + 1]).toBe(ev.state[4 * k + 1]);
+        }
+        const later = debrisShape(ev);
+        expect(later.long / later.wide).toBeGreaterThan(8);
+        // Rows run along the star in order, end to end.
+        expect(alongStar(0)).toBe(-1);
+        expect(alongStar(1)).toBeCloseTo(1, 12);
+        for (let u = 0; u < 1; u += 0.01) expect(alongStar(u + 0.01)).toBeGreaterThan(alongStar(u));
     });
 });

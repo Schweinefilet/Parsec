@@ -1,7 +1,9 @@
 import * as THREE from 'three';
 import { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
 import { FULLSCREEN_VERT, SIMPLEX, SKY_GAS_GLSL, DISK_TEXTURE_GLSL } from './gargantuaShaders';
-import { OTHER_SKY_GLSL, BINARY_DISK_GLSL, CLUMP_GLSL } from './exoticShaders';
+import {
+    OTHER_SKY_GLSL, BINARY_DISK_GLSL, CLUMP_GLSL, TDE_DISK_GLSL, FILAMENT_GLSL, STAR_FACE_GLSL,
+} from './exoticShaders';
 import { CLUMP_PERIODS } from './pinwheel';
 
 // The parts of the /exotic pictures that never change, painted once.
@@ -22,6 +24,8 @@ import { CLUMP_PERIODS } from './pinwheel';
 export const SKY_SIZE = 768;
 /** The radii Gargantua's disk map runs between: inside every ISCO, out to the disk's rim. */
 export const DISK_MAP_R = [1, 15];
+/** The radii the tidal disruption's disk map runs between; its rows are evenly spaced in ln r. */
+export const TDE_MAP_R = [4, 260];
 
 const HEAD = `
 precision highp float;
@@ -68,7 +72,31 @@ const BINARY_DISK_FRAG = flatFrag(BINARY_DISK_GLSL, `
     outColor = vec4(diskNoise(r, ang, 0.0), diskNoise(r, ang, 31.0), 0.0, 1.0);
 `);
 const CLUMP_FRAG = flatFrag(CLUMP_GLSL, `
-    outColor = vec4(clumps(vUv.x * uRange.y, vUv.y * 6.2831853, uRange.y), 0.0, 0.0, 1.0);
+    outColor = vec4(clumps(vUv.x * uRange.y, vUv.y * 6.2831853, uRange.y).rb, 0.0, 1.0);
+`);
+// The same for far off, where a pixel spans many of those texels along: each of
+// these, eight times as long, is the average of what it covers.
+const CLUMP_FAR = 512;
+const CLUMP_FAR_FRAG = flatFrag(CLUMP_GLSL, `
+    vec2 sum = vec2(0.0);
+    for (int k = 0; k < 8; k++) sum += clumps((vUv.x + ((float(k) + 0.5) / 8.0 - 0.5) / ${CLUMP_FAR}.0) * uRange.y, vUv.y * 6.2831853, uRange.y).rb;
+    outColor = vec4(sum / 8.0, 0.0, 1.0);
+`);
+const DRIFT_FRAG = flatFrag(CLUMP_GLSL, `
+    outColor = vec4(clumps(vUv.x * uRange.y, vUv.y * 6.2831853, uRange.y).g, 0.0, 0.0, 1.0);
+`);
+const TDE_DISK_FRAG = flatFrag(`${TDE_DISK_GLSL}
+float sq2(float x) { return x * x; }`, `
+    float ang = vUv.x * 6.2831853;
+    float lr = mix(uRange.x, uRange.y, vUv.y);
+    // The average round the ring, for where it turns too fast to see.
+    float mean = 0.0;
+    for (int k = 0; k < 24; k++) mean += sq2(tdeGas(lr, 6.2831853 * float(k) / 24.0, 0.0));
+    // Mean square, since its light goes about as the square.
+    outColor = vec4(tdeGas(lr, ang, 0.0), tdeGas(lr, ang, 41.0), sqrt(mean / 24.0), 1.0);
+`);
+const FILAMENT_FRAG = flatFrag(FILAMENT_GLSL, `
+    outColor = vec4(filaments(vUv), 0.0, 0.0, 1.0);
 `);
 
 function paint(renderer, fragmentShader, uniforms, target, faces = 1) {
@@ -93,8 +121,8 @@ function paint(renderer, fragmentShader, uniforms, target, faces = 1) {
     return target;
 }
 
-function cube(renderer, glsl, call, uniforms = {}) {
-    const target = new THREE.WebGLCubeRenderTarget(SKY_SIZE, {
+function cube(renderer, glsl, call, uniforms = {}, size = SKY_SIZE) {
+    const target = new THREE.WebGLCubeRenderTarget(size, {
         type: THREE.HalfFloatType,
         depthBuffer: false,
         generateMipmaps: false,
@@ -104,15 +132,20 @@ function cube(renderer, glsl, call, uniforms = {}) {
     return paint(renderer, cubeFrag(glsl, call), { uFace: { value: 0 }, ...uniforms }, target, 6);
 }
 
-/** Angle (or time) across, wrapping; radius up, not. */
-function map(renderer, frag, width, height, range, format, wrapT = THREE.ClampToEdgeWrapping) {
+/**
+ * Angle (or time) across, wrapping; radius up, not. With `mips`, for what is seen
+ * so far off or so edge-on that a pixel covers many texels: the shader says how
+ * many, and which way, with textureGrad.
+ */
+function map(renderer, frag, width, height, range, format, wrapT = THREE.ClampToEdgeWrapping, mips = false) {
     const target = new THREE.WebGLRenderTarget(width, height, {
         type: THREE.HalfFloatType,
         format,
         depthBuffer: false,
-        generateMipmaps: false,
+        generateMipmaps: mips,
         magFilter: THREE.LinearFilter,
-        minFilter: THREE.LinearFilter,
+        minFilter: mips ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter,
+        anisotropy: mips ? Math.min(4, renderer.capabilities.getMaxAnisotropy()) : 1,
         wrapS: THREE.RepeatWrapping,
         wrapT,
     });
@@ -132,8 +165,17 @@ export function bakeExotic(renderer, id, scene = {}) {
     } else if (id === 'binary') {
         const range = [scene.uDiskIn.value, scene.uDiskOut.value];
         targets.uDiskMap = map(renderer, BINARY_DISK_FRAG, 1024, 1024, range, THREE.RGFormat);
+    } else if (id === 'tde') {
+        const range = TDE_MAP_R.map(Math.log);
+        targets.uDiskMap = map(renderer, TDE_DISK_FRAG, 2048, 1024, range, THREE.RGBAFormat, THREE.ClampToEdgeWrapping, true);
+        targets.uFilaments = map(renderer, FILAMENT_FRAG, 2048, 512, [0, 1], THREE.RGBAFormat, THREE.ClampToEdgeWrapping, true);
+        targets.uStarMap = cube(renderer, STAR_FACE_GLSL, 'starFace(normalize(d))', {}, 256);
+        uniforms.uMapLogR = { value: new THREE.Vector2(range[0], 1 / (range[1] - range[0])) };
     } else if (id === 'wr104') {
-        targets.uClumps = map(renderer, CLUMP_FRAG, 2048, 256, [0, CLUMP_PERIODS], THREE.RedFormat, THREE.RepeatWrapping);
+        const span = [0, CLUMP_PERIODS];
+        targets.uClumps = map(renderer, CLUMP_FRAG, 4096, 512, span, THREE.RGFormat, THREE.RepeatWrapping);
+        targets.uClumpsFar = map(renderer, CLUMP_FAR_FRAG, CLUMP_FAR, 512, span, THREE.RGFormat, THREE.RepeatWrapping, true);
+        targets.uDrift = map(renderer, DRIFT_FRAG, 1024, 256, span, THREE.RedFormat, THREE.RepeatWrapping);
     } else if (id === 'wormhole') {
         targets.uOtherMap = cube(renderer, OTHER_SKY_GLSL, 'otherGas(normalize(d))', {
             uOtherRot: scene.uOtherRot, uGalaxyDir: scene.uGalaxyDir,
