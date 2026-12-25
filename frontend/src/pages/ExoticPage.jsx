@@ -41,6 +41,7 @@ const SHOT_KEY = {
     edge: 'shotEdge', above: 'shotAbove',
     wide: 'shotWide', eclipse: 'shotEclipse', disk: 'shotDisk',
     alma: 'shotAlma', tilted: 'shotTilted', side: 'shotSide', inside: 'shotInside', follow: 'shotFollow',
+    engine: 'shotEngine', pullback: 'shotPullback',
 };
 
 const DEFAULTS = {
@@ -49,7 +50,7 @@ const DEFAULTS = {
     binary: { hold: false, disk: true },
     roche: { q: 0.4, donorTemp: 4800 },
     'hl-tau': { view: 'mm', planets: true, jet: true },
-    wr104: { eta: 0.01 },
+    wr104: { eta: 0.01, view: 'mid' },
     ring: { palette: 'eye', knots: true },
     tde: { beta: 1.5, replay: 0 },
 };
@@ -102,8 +103,9 @@ function ExoticView({ id }) {
         if (def.shots[sid].set) set(def.shots[sid].set);
         setShot((cur) => ({ id: sid, nonce: cur.nonce + 1 }));
     };
-    // The wormhole's "Go through" ends on the far side looking back.
-    const onShotDone = useCallback(() => setShot((cur) => ({ id: 'far', nonce: cur.nonce })), []);
+    // A shot that flies itself ends on another (the wormhole's "Go through"
+    // on the far side, looking back).
+    const onShotDone = useCallback((then) => setShot((cur) => ({ id: then, nonce: cur.nonce })), []);
     const onLost = useCallback((kind) => setFailure(kind), []);
     const retryLower = () => {
         set({ quality: lowerQuality(settings.quality) ?? settings.quality });
@@ -180,7 +182,7 @@ function ExoticView({ id }) {
                     heading={t('gargantua.shots')}
                     order={def.shotOrder}
                     label={(sid) => t(k(SHOT_KEY[sid]))}
-                    isOn={(sid) => shot.id === sid && (sid !== 'through' || !!hud?.traversing)}
+                    isOn={(sid) => shot.id === sid && (!def.shots[sid].scripted || !!hud?.traversing)}
                     onPick={pickShot}
                 />
 
@@ -270,6 +272,16 @@ function ExoticView({ id }) {
                 )}
                 {id === 'wr104' && (
                     <>
+                        <Choice
+                            heading={t(k('view'))}
+                            options={['mid', 'keck']}
+                            value={settings.view}
+                            label={(o) => t(k(o === 'mid' ? 'viewMid' : 'viewKeck'))}
+                            onChange={(v) => set({ view: v })}
+                        />
+                        <p className="drawer-note" style={{ marginBottom: 'var(--s-2)' }}>
+                            {t(k(settings.view === 'mid' ? 'viewMidNote' : 'viewKeckNote'))}
+                        </p>
                         <div className="drawer-section">
                             <Slider
                                 name={t(k('eta'))}

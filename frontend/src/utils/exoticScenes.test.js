@@ -69,4 +69,14 @@ describe('exotic scenes', () => {
         expect(g.up).toEqual(f.up);
         expect(turnFrame(f, 0)).toBe(f);
     });
+
+    it('starts and ends every shot that flies itself somewhere the camera can be', () => {
+        for (const def of Object.values(EXOTIC)) {
+            for (const s of Object.values(def.shots)) {
+                expect(Math.abs(s.dist)).toBeGreaterThanOrEqual(def.minDist);
+                expect(Math.abs(s.dist)).toBeLessThanOrEqual(def.maxDist);
+                if (s.scripted) expect(def.shots[s.then]).toBeDefined();
+            }
+        }
+    });
 });

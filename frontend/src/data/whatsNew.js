@@ -12,6 +12,14 @@
 
 export const WHATS_NEW = [
     {
+        version: '6.1',
+        changes: [
+            'The star torn apart by a black hole has been redone. It falls in slowly enough to watch, stretches into a stream of glowing threads, whips round the hole and crashes into itself in a white-hot flash, and what is left settles into a proper disk. The camera keeps up with all of it.',
+            'WR 104 now shows a dozen turns of its dust spiral instead of two, coloured by how hot the dust is, from blue-white in the middle to deep red. It is a prediction of what an infrared telescope could see; the view Keck really had is one tap away.',
+            'Two new shots of WR 104: the engine room, where the winds of its two stars collide, and a pull-back from there out to the whole spiral.',
+        ],
+    },
+    {
         version: '6.0',
         changes: [
             'Fly to the space station, Tiangong, Hubble or Chandra and it is there in front of you, lit, instead of an empty patch of sky. Small moons are no longer black discs either.',

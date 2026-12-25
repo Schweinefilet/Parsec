@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
 import { damp } from '../utils/gargantuaCamera';
 import { THROAT } from '../utils/wormhole';
 import { surfaceRedshift, visibleFraction, hotRegions, J0030, DEFAULT_RADIUS, KM_PER_M } from '../utils/neutronStar';
@@ -10,19 +11,27 @@ import {
     masses, positions, l1Point, rochePotential, rocheGradient, lobeRadius, streamPath,
     diskOuterRadius, eggletonRadius, accretorAzimuth,
 } from '../utils/roche';
-import { STREAM_POINTS } from '../utils/exoticShaders';
+import { STREAM_POINTS, PINWHEEL_DUST_FRAG } from '../utils/exoticShaders';
+import { FULLSCREEN_VERT } from '../utils/gargantuaShaders';
 import { HL_TAU, GAPS, PLANETS, planetPosition, gasAspect } from '../utils/protoplanetaryDisk';
 import {
-    WR104, CLUMP_PERIODS, outflowAuPerDay, armSpacing, dustOnset, shockHalfAngle, coneTrail, starPositions,
+    WR104, CLUMP_PERIODS, SHELL_WIDTH, DUST_OPACITY, outflowAuPerDay, armSpacing, dustOnset, shockHalfAngle, shockBow,
+    coneTrail, starPositions, dustTemperature, kBandPlanck, midInfrared, marchDust,
 } from '../utils/pinwheel';
 import {
     RING, SHELL, HALO, ARCSEC_KAU, paletteColours,
 } from '../utils/planetaryNebula';
 import { blackbodyRGB } from '../utils/blackbody';
 import {
-    TDE, STAR_RADIUS, M_SECONDS, M_KM, createEvent, stepEvent, debrisBudget, tidalStretch, mostBoundPeriod,
+    mostBoundPeriod,
+    TDE, STAR_RADIUS, FREE, M_SECONDS, M_KM, createEvent, stepEvent, debrisBudget, debrisShape, tidalStretch,
 } from '../utils/tidalDisruption';
-import { RASTER, createRaster, rasterizeDebris } from '../utils/debrisRaster';
+import { diskHeat } from '../utils/viscousDisk';
+import { RASTER, GPU_RASTER, PUFF_RASTER, createRaster, collectCapsules, fitRaster, rasterizeDebris } from '../utils/debrisRaster';
+import { canRasterizeOnGpu, createGpuRaster } from '../utils/debrisGpu';
+import {
+    HOLD_SECONDS, beatOf, clockRate, clockEase, phaseOf, createDirector,
+} from '../utils/tdeDirector';
 
 // Each /exotic object's own uniforms, and what it does every frame: the
 // physics clock, the moving parts, the readouts. Exotic3D.jsx owns the
@@ -266,49 +275,141 @@ function hlTau() {
     return { uniforms, update };
 }
 
-// One orbit of WR 104 every this many real seconds.
-const WR104_ORBIT_SECONDS = 9;
-// The wind momentum ratio the shell's thickness is scaled from.
+// Real seconds an orbit takes, close in among the stars and out where the
+// whole spiral shows: in close, at the far pace, the winds would only flicker.
+const WR104_ORBIT_SECONDS = { near: 80, far: 20 };
+// A weak O/B wind: about the cone the images suggest (Tuthill et al. 2008).
 const WR104_ETA = 0.01;
+// Inside this many AU the camera is in the engine room, and the winds, the
+// shock and the stars' discs are drawn.
+const ENGINE_FROM = 260;
+const GLOW_BINS = 512;
+// The dust is soft: it is marched on a coarser grid, a ray per CSS pixel and
+// never more than this many, and scaled up under the stars.
+const DUST_PIXELS = 0.44e6;
+// From the side, or in among the stars, a ray goes through many times more of it,
+// and all of it is softer: fewer rays do. In two sizes, not by degrees, since
+// each change is a new texture; and not back at the angle it changed at.
+let fewer = false;
+const dustShare = ({ x, y, z }) => {
+    const far = Math.hypot(x, y, z), up = Math.abs(z) / Math.max(far, 1e-6);
+    if (far < 200 || up < 0.72) fewer = true;
+    else if (far > 230 && up > 0.78) fewer = false;
+    return fewer ? 0.6 : 1;
+};
 
 function wr104() {
     const P = WR104.periodDays;
+    const rMax = dustOnset() + 16 * armSpacing();
+    // What dust at r shines with in each band, by ln r.
+    const glow = new Float32Array(GLOW_BINS * 4);
+    const lnR = [Math.log(dustOnset() * 0.7), Math.log(rMax)];
+    for (let i = 0; i < GLOW_BINS; i++) {
+        const r = Math.exp(lnR[0] + ((i + 0.5) / GLOW_BINS) * (lnR[1] - lnR[0]));
+        glow.set([...midInfrared(r), kBandPlanck(dustTemperature(r))], i * 4);
+    }
+    const glowTex = new THREE.DataTexture(glow, GLOW_BINS, 1, THREE.RGBAFormat, THREE.FloatType);
+    glowTex.needsUpdate = true;
     const uniforms = {
         uTheta: { value: shockHalfAngle(WR104_ETA) },
-        uWidth: { value: 0.07 },
+        uWidth: { value: SHELL_WIDTH },
         uV: { value: outflowAuPerDay() },
         uPeriod: { value: P },
         uSkew: { value: coneTrail() },
         uR0: { value: dustOnset() },
-        uRMax: { value: dustOnset() + 5 * armSpacing() },
+        uRMax: { value: rMax },
         uDays: { value: 0 },
         uStarA: { value: new THREE.Vector3() },
         uStarB: { value: new THREE.Vector3() },
-        uGain: { value: 1e8 },
+        uStarDim: { value: 1 },
+        uOpacity: { value: DUST_OPACITY },
+        uGlow: { value: glowTex },
+        uGlowR: { value: new THREE.Vector2(lnR[0], 1 / (lnR[1] - lnR[0])) },
+        uKeck: { value: 0 },
+        uEngine: { value: 0 },
+        uNose: { value: new THREE.Vector3() },
+        uDust: { value: null },
+        uDustPixel: { value: 0.001 },
     };
+    // The half of the picture that is dust, on its own smaller target.
+    const target = new THREE.WebGLRenderTarget(1, 1, {
+        type: THREE.HalfFloatType, format: THREE.RGBAFormat, depthBuffer: false, generateMipmaps: false,
+        magFilter: THREE.LinearFilter, minFilter: THREE.LinearFilter,
+    });
+    uniforms.uDust.value = target.texture;
+    const size = { value: new THREE.Vector2(1, 1) };
+    let quad = null;
+
     let days = 0;
     let theta = uniforms.uTheta.value;
-    const update = ({ dt, s, u }) => {
+    let eta = WR104_ETA;
+    let keck = null;
+    const update = ({ dt, s, u, cam }) => {
+        const out = Math.min(Math.max(Math.log(Math.abs(cam.dist) / 20) / Math.log(60), 0), 1);
+        const pace = Math.exp(Math.log(WR104_ORBIT_SECONDS.near) * (1 - out) + Math.log(WR104_ORBIT_SECONDS.far) * out);
         // The spiral repeats every orbit and its clumps every CLUMP_PERIODS, so
         // the clock wraps: small numbers for the GPU's floats. (uDays − r/v
         // going negative is fine.)
-        days = (days + (dt * P) / WR104_ORBIT_SECONDS) % (P * CLUMP_PERIODS);
+        days = (days + (dt * P) / pace) % (P * CLUMP_PERIODS);
         u.uTime.value += dt;
         u.uDays.value = days;
         theta = damp(theta, shockHalfAngle(s.eta), 3, dt);
+        eta = Math.exp(damp(Math.log(eta), Math.log(s.eta), 3, dt));
         u.uTheta.value = theta;
         // A wider cone, a proportionally thicker shell.
-        u.uWidth.value = 0.07 * Math.max(theta / shockHalfAngle(WR104_ETA), 0.5);
+        u.uWidth.value = SHELL_WIDTH * Math.max(theta / shockHalfAngle(WR104_ETA), 0.6);
         const [a, b] = starPositions(days);
         u.uStarA.value.set(...a);
         u.uStarB.value.set(...b);
-        return { spacing: armSpacing(), cone: (2 * theta * 180) / Math.PI, day: days % P, period: P };
+        const bow = shockBow(eta, theta);
+        u.uNose.value.set(bow.nose, bow.curve, 1 / Math.tan(theta));
+        const want = s.view === 'keck' ? 1 : 0;
+        keck = keck == null ? want : damp(keck, want, 4, dt);
+        u.uKeck.value = keck;
+        const x = Math.min(Math.max((Math.log(ENGINE_FROM) - Math.log(Math.abs(cam.dist))) / 1.4, 0), 1);
+        u.uEngine.value = x * x * (3 - 2 * x);
+        return {
+            spacing: armSpacing(), cone: (2 * theta * 180) / Math.PI, day: days % P, period: P,
+            au: Math.abs(cam.dist), turns: (rMax - dustOnset()) / armSpacing(),
+        };
     };
-    return { uniforms, update };
+    const before = (renderer, { u, q }) => {
+        const { x: w, y: h } = u.uResolution.value;
+        // One dust ray per CSS pixel, scaled by the quality level the same way.
+        const scale = Math.min(1 / Math.max(renderer.getPixelRatio(), 1), Math.sqrt((DUST_PIXELS * dustShare(u.uCamPos.value) * q.scale) / (w * h)), 1);
+        const dw = Math.max(1, Math.round(w * scale)), dh = Math.max(1, Math.round(h * scale));
+        if (size.value.x !== dw || size.value.y !== dh) {
+            size.value.set(dw, dh);
+            target.setSize(dw, dh);
+        }
+        u.uDustPixel.value = (u.uPixelAngle.value * h) / dh;
+        if (!quad) {
+            quad = new FullScreenQuad(new THREE.ShaderMaterial({
+                glslVersion: THREE.GLSL3, uniforms: { ...u, uDust: { value: null }, uResolution: size },
+                vertexShader: FULLSCREEN_VERT, fragmentShader: PINWHEEL_DUST_FRAG, depthTest: false, depthWrite: false,
+            }));
+        }
+        // How much of the stars' light gets out along the line to the camera.
+        const [ox, oy, oz] = u.uCamPos.value.toArray();
+        const far = Math.hypot(ox, oy, oz) || 1;
+        const { tau } = marchDust([ox, oy, oz], [-ox / far, -oy / far, -oz / far], u.uDays.value, {
+            theta, width: u.uWidth.value, skew: uniforms.uSkew.value, rMax, to: far, step: 0.8,
+        });
+        u.uStarDim.value = Math.exp(-Math.min(tau, 20));
+        renderer.setRenderTarget(target);
+        quad.render(renderer);
+    };
+    return {
+        uniforms, update, before,
+        dispose: () => {
+            quad?.material.dispose();
+            quad?.dispose();
+            target.dispose();
+            glowTex.dispose();
+        },
+    };
 }
 
-// The Ring's halo arcs: one per companion orbit (~280 yr) at the halo's
-// ~30 km/s, in kAU.
 const RING_ARC_KAU = (280 * 30 * 3.15576e7) / 1.495978707e11;
 
 function ringNebula() {
@@ -357,158 +458,218 @@ function ringNebula() {
     return { uniforms, update };
 }
 
-// How long the whole event runs, in most-bound periods after the star lets
-// go, and the fades either end of it.
-const TDE_PERIODS = 4;
-const TDE_FADE = 1.5;
+// The fade out at the end of a run, in seconds.
+const TDE_FADE = 1.6;
+// The disk's temperature for utils/viscousDisk.js diskHeat(): about 13,500 K at
+// its hottest. A display mapping, and the credit says so; the shape is real,
+// but a disk round this hole would really peak in X-rays.
+const DISK_KELVIN = 4.3e6;
+// One copy of the disk's turbulence is wound up for this long, in real seconds,
+// before it has faded into the other.
+const WIND_SECONDS = 3.6;
+const SWIRL_RATE = 260;
+const STREAM_KAPPA = 5e5;
+const PERIOD = mostBoundPeriod();
+// The gas the collision throws off: how fast (of light), and how long it is drawn for (M).
+const FAN_SPEED = 0.085;
+const FAN_PAST = 1500;
+const PAST_BINS = 64;
 
-/**
- * Coordinate time (M) per real second. Coming in, a fixed fraction of the
- * star's own orbital time per second, so the plunge always takes a few
- * seconds; once it lets go, ramping up to a fast time-lapse over several
- * seconds, since the most bound debris takes thousands of M to come back.
- */
-export function tdeRate(ev, sinceRelease) {
-    if (ev.released == null) {
-        const r = Math.hypot(ev.cm[0], ev.cm[1]);
-        return Math.min(Math.max(1.3 * Math.pow(r, 1.5), 25), 1200);
-    }
-    const x = Math.min(Math.max((sinceRelease - 1.2) / 5.8, 0), 1);
-    return 30 + 2200 * x * x * (3 - 2 * x);
-}
-
-/**
- * How far away the "Follow" shot holds the camera: in on the star as it is
- * torn, out with the stream as it flies off, in again as the debris rains
- * back and settles round the hole. In units of the most bound debris's
- * period after the star lets go.
- */
-export function tdeFrame(ev, period) {
-    if (ev.released == null) {
-        return Math.max(2.5 * Math.hypot(ev.cm[0], ev.cm[1]), 40);
-    }
-    const tau = (ev.time - ev.released) / period;
-    // Half the bound debris (by mass) is inside this radius.
-    const rs = [];
-    let total = 0;
-    for (let k = 0; k < ev.n; k++) {
-        if (ev.alive[k] !== 1 || ev.E[k] >= 1) continue;
-        rs.push([Math.hypot(ev.state[4 * k], ev.state[4 * k + 1]), ev.weight[k]]);
-        total += ev.weight[k];
-    }
-    rs.sort((a, b) => a[0] - b[0]);
-    let acc = 0, r50 = 40;
-    for (const [r, w] of rs) {
-        acc += w;
-        if (acc >= total / 2) { r50 = r; break; }
-    }
-    const out = Math.min(Math.max(2.4 * r50, 40), 1400);
-    const ease = (a, b, x) => {
-        const t = Math.min(Math.max((tau - a) / (b - a), 0), 1);
-        return t * t * (3 - 2 * t) * x;
-    };
-    // out → 260 as the first debris comes back → 110 for the ring.
-    const back = out + ease(0.8, 1.25, 260 - out);
-    return back + ease(1.3, 2.0, 110 - back);
+function dataRow(width) {
+    const tex = new THREE.DataTexture(new Float32Array(width * 4), width, 1, THREE.RGBAFormat, THREE.FloatType);
+    return tex;
 }
 
 function tde(gl) {
-    const R = createRaster(RASTER);
-    const tex = new THREE.DataTexture(R.data, R.width, R.height, THREE.RGBAFormat, THREE.FloatType);
+    const onGpu = canRasterizeOnGpu(gl);
+    const list = { data: new Float32Array(0), count: 0 };
     // Float textures filter smoothly only with this extension; most desktop
     // GPUs have it.
-    const linear = gl?.extensions?.has?.('OES_texture_float_linear');
-    tex.magFilter = linear ? THREE.LinearFilter : THREE.NearestFilter;
-    tex.minFilter = linear ? THREE.LinearFilter : THREE.NearestFilter;
-    tex.wrapS = THREE.ClampToEdgeWrapping;
-    tex.wrapT = THREE.RepeatWrapping;
-    tex.needsUpdate = true;
+    const linear = onGpu || gl?.extensions?.has?.('OES_texture_float_linear') ? THREE.LinearFilter : THREE.NearestFilter;
+    const R = onGpu ? null : createRaster(RASTER);
+    const G = onGpu ? createGpuRaster(GPU_RASTER) : null;
+    const puffs = { data: new Float32Array(0), count: 0 };
+    const Gp = onGpu ? createGpuRaster(PUFF_RASTER) : null;
+    const cpuTex = R && new THREE.DataTexture(R.data, R.width, R.height, THREE.RGBAFormat, THREE.FloatType);
+    if (cpuTex) {
+        cpuTex.wrapS = THREE.ClampToEdgeWrapping;
+        cpuTex.wrapT = THREE.RepeatWrapping;
+    }
+    const probe = createEvent(1.5);
+    const diskTex = dataRow(probe.disk.n);
+    const pastTex = dataRow(PAST_BINS);
+    for (const t of [cpuTex, diskTex, pastTex]) {
+        if (!t) continue;
+        t.magFilter = linear;
+        t.minFilter = linear;
+        t.needsUpdate = true;
+    }
+    const grid = G ? GPU_RASTER : RASTER;
     const uniforms = {
-        uDebris: { value: tex },
-        uLogR: { value: new THREE.Vector2(R.lnMin, R.lnMax) },
-        uDebrisGain: { value: 0.7 },
-        uKappa: { value: 2e4 },
-        uStar: { value: new THREE.Vector4(0, 0, 0, STAR_RADIUS) },
+        uDebris: { value: G ? G.gas : cpuTex },
+        uFrom: { value: G ? G.from : cpuTex },
+        uPuffs: { value: Gp ? Gp.gas : cpuTex },
+        uThreads: { value: G ? 1 : 0 },
+        uDrawn: { value: new THREE.Vector3() },
+        uLogR: { value: new THREE.Vector2(Math.log(grid.rMin), Math.log(grid.rMax)) },
+        uTurn: { value: new THREE.Vector2(0, 2 * Math.PI) },
+        uPuffLogR: { value: new THREE.Vector2(Math.log(PUFF_RASTER.rMin), Math.log(PUFF_RASTER.rMax)) },
+        uDebrisGain: { value: 0.9 },
+        uKappa: { value: STREAM_KAPPA },
+        uDisk: { value: diskTex },
+        uDiskLogR: { value: new THREE.Vector2(probe.disk.lnIn, 1 / (probe.disk.n * probe.disk.dLn)) },
+        uDiskKappa: { value: 2.6e5 },
+        uDiskGain: { value: 0.72 },
+        uDiskOn: { value: 0 },
+        uWind: { value: new THREE.Vector3() },
+        uBlur: { value: 0 },
+        uStar: { value: new THREE.Vector4() },
         uStarAxis: { value: new THREE.Vector3(1, 0, 0) },
-        uStarStretch: { value: 1 },
+        uStarSize: { value: new THREE.Vector3(1, 1, 1) },
         uStarFade: { value: 1 },
         uStarTemp: { value: TDE.starTemp },
+        uFlash: { value: new THREE.Vector4(0, 0, 0, 1) },
+        uPast: { value: pastTex },
+        uFan: { value: new THREE.Vector3(0, FAN_PAST, FAN_SPEED) },
+        uFanFlow: { value: 0 },
     };
-    const period = mostBoundPeriod();
+    const director = createDirector();
+    const smooth = (x) => { const t = Math.min(Math.max(x, 0), 1); return t * t * (3 - 2 * t); };
     let ev = null;
     let beta = null;
-    let since = 0; // real seconds since the star let go
+    let shown = 0; // real seconds of this run
     let ending = null; // real seconds into the fade-out
-    let starFade = 1;
     let rate = 0;
+    let phase = 'approach';
     let drawn = false; // is there debris in the raster
+    let wind = 0; // the turbulence's cycle, 0..1
+    const wound = [0, 0]; // M each copy has turned
+    let past = []; // [time, power] of the collision
     const restart = (b) => {
         beta = b;
         ev = createEvent(b);
-        since = 0;
+        shown = 0;
         ending = null;
-        starFade = 1;
+        rate = clockRate(ev);
+        phase = 'approach';
+        past = [];
+        director.reset();
     };
-    const update = ({ dt, s, u, cam }) => {
+
+    const writeDisk = () => {
+        const D = ev.disk, d = diskTex.image.data;
+        for (let i = 0; i < D.n; i++) {
+            const m = D.mass[i];
+            d[4 * i] = m / D.area[i];
+            d[4 * i + 1] = Math.max(DISK_KELVIN * diskHeat(D, i), 900);
+            d[4 * i + 2] = m > 1e-12 ? D.ex[i] / m : 0;
+            d[4 * i + 3] = m > 1e-12 ? D.ey[i] / m : 0;
+        }
+        diskTex.needsUpdate = true;
+    };
+    const writePast = (typical) => {
+        const d = pastTex.image.data;
+        let j = past.length - 1;
+        for (let b = 0; b < PAST_BINS; b++) {
+            const when = ev.time - ((b + 0.5) / PAST_BINS) * FAN_PAST;
+            while (j > 0 && past[j - 1][0] >= when) j--;
+            d[4 * b] = j >= 0 && past[j][0] >= when ? Math.min(past[j][1] / typical, 3) : 0;
+        }
+        pastTex.needsUpdate = true;
+        while (past.length && past[0][0] < ev.time - 1.2 * FAN_PAST) past.shift();
+    };
+
+    const update = ({ dt, s, u, cam, camR, shot }) => {
         if (s.beta !== beta || s.replay !== update.replay) {
             update.replay = s.replay;
             restart(s.beta);
         }
-        u.uEscape.value = Math.max(Math.abs(cam.dist) * 1.4, 80);
-        rate = tdeRate(ev, since);
-        // In chunks, so no particle's step outruns its own orbit.
+        shown += dt;
+        const beat = beatOf(ev);
+        const goal = clockRate(ev, beat);
+        rate = goal * Math.exp(Math.log(rate / goal) * Math.exp(-clockEase(beat) * dt));
+        // In chunks, so no particle's step outruns its own orbit. The first
+        // moments after the tear in small ones: the stream changes shape fast.
         let left = rate * dt;
         while (left > 0) {
-            const h = Math.min(left, 40);
+            const h = Math.min(left, ev.released == null ? 4 : 40);
             stepEvent(ev, h);
             left -= h;
+            if (ev.flash.since != null) past.push([ev.time, ev.flash.power]);
         }
         u.uTime.value = ev.time;
-        if (ev.released != null) {
-            since += dt;
-            starFade = Math.max(0, starFade - dt / 0.6);
-        }
-        const budget = debrisBudget(ev);
         const elapsed = ev.released == null ? 0 : ev.time - ev.released;
-        if (ending == null && (elapsed > TDE_PERIODS * period || (ev.released != null && budget.bound < 0.02 && since > 8))) {
-            ending = 0;
-        }
-        let fade = 1;
+        // Late debris is a trickle beside the disk, its stream no wider than before:
+        // at the first debris's opacity it was a bright scratch across the disk.
+        const late = smooth((elapsed / PERIOD - 1.02) / 0.42);
+        u.uKappa.value = STREAM_KAPPA * (1 - 0.975 * late);
+        u.uDrawn.value.set(smooth((elapsed / PERIOD - 0.004) / 0.1), smooth((elapsed / PERIOD - 0.78) / 0.3), late);
+        phase = phaseOf(ev, phase);
+        const budget = debrisBudget(ev);
+        if (ending == null && director.held > HOLD_SECONDS) ending = 0;
+        // In from black at the start of a run, out to it at the end.
+        let fade = smooth(shown / 0.9);
         if (ending != null) {
             ending += dt;
             fade = Math.max(0, 1 - ending / TDE_FADE);
-            if (ending > TDE_FADE + 0.3) restart(beta);
+            if (ending > TDE_FADE + 0.3) { restart(beta); fade = 0; }
         }
 
-        // The star, while whole.
-        const [x, y] = ev.cm;
-        const r = Math.hypot(x, y);
-        u.uStar.value.set(x, y, 0, STAR_RADIUS);
-        u.uStarAxis.value.set(x / r, y / r, 0);
-        u.uStarStretch.value = tidalStretch(r, ev.rt);
-        u.uStarFade.value = starFade;
-
-        // Nothing to draw, or to send to the GPU, until the star lets go.
-        if (ev.released != null || drawn) {
-            rasterizeDebris(R, ev);
-            tex.needsUpdate = true;
-            drawn = ev.released != null;
+        // The star, while whole; and while it comes apart, the debris's own
+        // shape, fading as it draws out into a stream of the same light.
+        let star;
+        if (ev.released == null) {
+            const [x, y] = ev.cm, r = Math.hypot(x, y), st = tidalStretch(r, ev.rt);
+            star = { x, y, ang: Math.atan2(y, x), long: STAR_RADIUS * st, wide: STAR_RADIUS / Math.sqrt(st), fade: 1 };
+        } else {
+            star = elapsed < 400 ? debrisShape(ev) : { x: 0, y: 0, ang: 0, long: 1, wide: 0 };
+            star.fade = elapsed < 400 ? 1 - smooth((star.long / Math.max(star.wide, 1e-3) - 2.8) / 5) : 0;
         }
+        const high = STAR_RADIUS / Math.sqrt(tidalStretch(ev.rt, ev.rt));
+        u.uStar.value.set(star.x, star.y, 0, 0);
+        u.uStarAxis.value.set(Math.cos(star.ang), Math.sin(star.ang), 0);
+        u.uStarSize.value.set(star.long, Math.max(star.wide, 0.05), ev.released == null ? star.wide : high);
+        u.uStarFade.value = star.fade;
 
-        let phase = 'approach';
-        if (ev.released != null) {
-            phase = 'torn';
-            let back = 0, round = 0;
-            for (let k = 0; k < ev.n; k++) {
-                if (ev.alive[k] !== 1 || !ev.returning[k]) continue;
-                back += ev.weight[k];
-                if (ev.passes[k] > 3) round += ev.weight[k];
-            }
-            if (back > 0.02) phase = 'returning';
-            if (round > 0.1) phase = 'disk';
+        const D = budget.disk;
+        u.uDiskOn.value = D > 1e-5 ? 1 : 0;
+        if (D > 1e-5) writeDisk();
+        // Two copies of the turbulence, half a cycle apart, each faded out by
+        // the time it has wound up tight.
+        const was = wind;
+        wind = (wind + dt / WIND_SECONDS) % 1;
+        // While the disk fills the clock runs so fast that a few seconds of it would
+        // wind any pattern into grooves: its swirls keep to a pace that can be seen.
+        const swirl = Math.min(rate, SWIRL_RATE);
+        wound[0] += swirl * dt;
+        wound[1] += swirl * dt;
+        if (wind < was) wound[0] = 0;
+        if (was < 0.5 && wind >= 0.5) wound[1] = 0;
+        u.uWind.value.set(wound[0], wound[1], Math.abs(2 * wind - 1));
+        u.uBlur.value = swirl / 60;
+
+        // The collision, against what a stream of this energy typically gives.
+        const typical = 6e-6 / ev.crossR;
+        const f = ev.flash;
+        u.uFlash.value.set(f.x, f.y, Math.min(f.power / typical, 3), 0.035 * Math.min(ev.crossR, 160) + 0.4);
+        u.uFan.value.x = f.since == null ? 0 : 1;
+        if (f.since != null) writePast(typical);
+        u.uFanFlow.value = (ev.time / FAN_PAST) % 5;
+
+        // How far light has to be followed: past the camera, and past the
+        // debris that is coming back.
+        let far = 0;
+        for (let k = 0; k < ev.n; k++) {
+            if (ev.alive[k] !== FREE || ev.E[k] >= 1) continue;
+            far = Math.max(far, ev.state[4 * k] ** 2 + ev.state[4 * k + 1] ** 2);
         }
+        u.uEscape.value = Math.max((camR ?? Math.abs(cam.dist)) * 1.4, Math.min(1.25 * Math.sqrt(far), 900), 80);
+
+        // Upright, a phone sees less to either side, and the shots lie on their sides.
+        const pose = director.update(ev, elapsed < 400 ? star : null, shot, dt, s.cinematic);
+        const upright = u.uResolution.value.y / Math.max(u.uResolution.value.x, 1);
         return {
-            frameDist: tdeFrame(ev, period),
+            pose: upright > 1 ? { ...pose, dist: pose.dist * Math.sqrt(upright) } : pose,
             phase, beta, rp: ev.rp, rpKm: ev.rp * M_KM,
             minutes: (elapsed * M_SECONDS) / 60,
             speed: rate * M_SECONDS,
@@ -517,10 +678,32 @@ function tde(gl) {
         };
     };
     update.replay = undefined;
+
+    // Nothing to draw, or to send to the GPU, until the star lets go.
+    const before = (renderer) => {
+        if (ev?.released == null && !drawn) return;
+        if (G) {
+            const part = fitRaster(collectCapsules(ev, list, puffs));
+            uniforms.uLogR.value.set(part.lnMin, part.lnMax);
+            uniforms.uTurn.value.set(part.mid, part.span);
+            G.draw(renderer, list, part);
+            Gp.draw(renderer, puffs);
+        } else {
+            rasterizeDebris(R, ev, list, 0.12);
+            // Its texels are as wide as a young stream, so an opaque one would show
+            // them as blocks: thin enough here to fade out at its edges instead.
+            let one = 0, two = 0;
+            for (let i = 0; i < R.data.length; i += 4) { one += R.data[i]; two += R.data[i] ** 2; }
+            if (two > 0) uniforms.uKappa.value = Math.min(uniforms.uKappa.value, (2 * one) / two);
+            cpuTex.needsUpdate = true;
+        }
+        drawn = ev.released != null;
+    };
     return {
         uniforms,
         update,
-        dispose: () => tex.dispose(),
+        before,
+        dispose: () => { for (const t of [cpuTex, diskTex, pastTex, G, Gp]) t?.dispose(); },
     };
 }
 

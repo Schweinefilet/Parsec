@@ -12,7 +12,8 @@
 // orbit, its turns v·P apart.
 //
 // Units are AU and days. The /exotic shader (exoticShaders.js PINWHEEL_FRAG)
-// mirrors shockHalfAngle's output (as a uniform), coneAxis and dustDensity.
+// mirrors shockHalfAngle's output (as a uniform), coneAxis, dustDensity, marchDust
+// and shockBow; midInfrared goes to it as a table.
 
 /** The dust's clumps repeat after this many orbits (utils/exoticBake.js paints them), so the clock wraps there. */
 export const CLUMP_PERIODS = 8;
@@ -79,6 +80,42 @@ export function kBandPlanck(T) {
     return 1 / Math.expm1(6540 / T);
 }
 
+/** The three wavelengths JWST imaged a cousin of this star at (WR 140; Lau et al. 2022), in µm: shown as blue, green and red. */
+export const MID_BANDS = [7.7, 15, 21];
+
+/** Planck's law at `um` µm, up to a constant: hc/λk = 14388 K·µm / λ. */
+export function planckAt(um, T) {
+    return 1 / Math.expm1(14388 / um / T);
+}
+
+/**
+ * How bright dust at r is at `um` µm, against dust at the inner edge: it
+ * has thinned as 1/r² and cooled.
+ */
+export function bandGlow(r, um, r0 = dustOnset()) {
+    return ((r0 / r) ** 2 * planckAt(um, dustTemperature(r))) / planckAt(um, WR104.formationTemp);
+}
+
+// How much of the real fall in brightness with distance the mid-infrared
+// picture keeps: over sixteen turns the dust dims three-hundred-thousandfold,
+// and no screen could show both ends. A power of the 15 µm fall evens it out,
+// the same for all three bands so that the colours stay as the bands make them.
+const KEEP_FALL = 0.48;
+/**
+ * The mid-infrared picture's red, green and blue for a unit column of dust at
+ * r: 21, 15 and 7.7 µm, each against its glow at the temperature that comes
+ * out white, evened out with distance.
+ */
+export function midInfrared(r, r0 = dustOnset()) {
+    const T = dustTemperature(r, r0);
+    const WHITE = 800;
+    const even = Math.pow(bandGlow(Math.max(r, r0), 15), KEEP_FALL) / bandGlow(Math.max(r, r0), 15);
+    const level = planckAt(15, T) / planckAt(15, WR104.formationTemp);
+    const rgb = [...MID_BANDS].reverse().map((um) => planckAt(um, T) / planckAt(um, WHITE));
+    const g = rgb[1];
+    return rgb.map((v) => (v / g) * level * even);
+}
+
 /** The orbital phase angle at time t days: counter-clockwise seen from +z. */
 export function orbitAngle(t, P = WR104.periodDays) {
     return (2 * Math.PI * t) / P;
@@ -90,20 +127,112 @@ export function coneAxis(t, P = WR104.periodDays) {
     return [Math.cos(a), Math.sin(a), 0];
 }
 
+/** Half-thickness of the dust's shell, in radians round the cone. */
+export const SHELL_WIDTH = 0.05;
+/** Optical depth at 7.7 µm per unit of ∫ dustDensity ds: assumed, so that the first turn hides what is behind it and the third doesn't. */
+export const DUST_OPACITY = 260;
+
 /**
  * Dust density at point x (AU) at time t (days), up to a constant: the gas
  * left the stars r/v ago on the cone's surface, a shell `width` radians thick
  * round half-angle `theta`, and has thinned as 1/r² since. Zero inside the
  * dust-free cavity.
+ *
+ * `drift(tau, beta)` is how much further out (AU, and per AU flown) than the rest
+ * a parcel is that left at time tau, at angle beta round the cone: some are
+ * thrown a little faster. It is fixed for the parcel, so it still flies
+ * straight out at a steady speed. `skew` is how far the cone trails the orbit.
  */
-export function dustDensity(x, t, { theta, width, v = outflowAuPerDay(), P = WR104.periodDays, r0 = dustOnset() }) {
+export function dustDensity(x, t, {
+    theta, width, v = outflowAuPerDay(), P = WR104.periodDays, r0 = dustOnset(), skew = 0, drift = null,
+}) {
     const r = Math.hypot(x[0], x[1], x[2]);
     if (r < r0) return 0;
-    const ax = coneAxis(t - r / v, P);
-    const c = (x[0] * ax[0] + x[1] * ax[1] + x[2] * ax[2]) / r;
+    let tau = t - r / v;
+    let a = orbitAngle(tau, P) - skew;
+    if (drift) {
+        const beta = Math.atan2(x[2], Math.cos(a) * x[1] - Math.sin(a) * x[0]);
+        const [ahead, faster] = drift(tau, beta);
+        tau += (ahead + faster * r) / v;
+        a = orbitAngle(tau, P) - skew;
+    }
+    const c = (x[0] * Math.cos(a) + x[1] * Math.sin(a)) / r;
     const psi = Math.acos(Math.min(1, Math.max(-1, c)));
     const d = (psi - theta) / width;
     return Math.exp(-d * d) / (r * r);
+}
+
+/**
+ * Light and optical depth along a ray from `ro` towards `rd`: composited front
+ * to back, each stretch dimmed by the dust before it, at opacity `kappa` per
+ * unit column. `source(r)` is what a unit column at r shines with. With kappa
+ * at 0 it is the plain sum. Even steps: this is the reference the shader's
+ * long exact ones are checked against, and what dims the two stars.
+ */
+export function marchDust(ro, rd, t, { rMax, to = Infinity, step = 0.5, kappa = DUST_OPACITY, source = () => 1, ...dust }) {
+    const b = ro[0] * rd[0] + ro[1] * rd[1] + ro[2] * rd[2];
+    const disc = b * b - (ro[0] ** 2 + ro[1] ** 2 + ro[2] ** 2 - rMax * rMax);
+    let light = 0, tau = 0;
+    if (disc <= 0) return { light, tau };
+    const from = Math.max(-b - Math.sqrt(disc), 0), end = Math.min(-b + Math.sqrt(disc), to);
+    if (end <= from) return { light, tau };
+    const n = Math.max(Math.ceil((end - from) / step), 1), h = (end - from) / n;
+    for (let i = 0; i < n; i++) {
+        const s = from + (i + 0.5) * h;
+        const x = [ro[0] + s * rd[0], ro[1] + s * rd[1], ro[2] + s * rd[2]];
+        const rho = dustDensity(x, t, dust);
+        if (!rho) continue;
+        const dtau = kappa * rho * h;
+        const lit = dtau > 1e-6 ? (1 - Math.exp(-dtau)) / dtau : 1;
+        light += Math.exp(-tau) * lit * rho * h * source(Math.hypot(...x));
+        tau += dtau;
+    }
+    return { light, tau };
+}
+
+/**
+ * Where the two winds balance, as a bow round the O/B star, in AU: `nose` from
+ * that star towards the other, where the ram pressures ṀV/4πr² are equal,
+ * √η/(1+√η) of the way across; `curve` sets how blunt it is. Its outline, with s
+ * along the axis away from the Wolf–Rayet star and ρ off it, is the hyperbola
+ *   s = −nose − curve + √(curve² + ρ² cot²θ),
+ * which opens to the cone's half-angle θ. `curve` is set so that level with the
+ * star it is √3 noses out, as the thin-shell balance gives for a weak wind.
+ */
+export function shockBow(eta, theta = shockHalfAngle(eta), a = orbitSeparation()) {
+    const q = Math.sqrt(eta);
+    const nose = (a * q) / (1 + q);
+    const cot2 = 1 / Math.tan(theta) ** 2;
+    return { nose, curve: Math.max((nose * (3 * cot2 - 1)) / 2, 0.05 * nose) };
+}
+
+/** The bow's outline: how far along the axis the shock is at distance rho off it. */
+export function bowAt(rho, { nose, curve }, theta) {
+    return -nose - curve + Math.hypot(curve, rho / Math.tan(theta));
+}
+
+/** Real seconds the pull-back takes, and the distances it runs between. */
+export const PULL_BACK = { seconds: 15, from: 7, to: 4300 };
+
+/**
+ * The pull-back, `t` seconds in: from between the two stars to the whole
+ * spiral, each second multiplying the distance by the same factor (easing in
+ * and out over the first and last moments), tipping up to face the spiral.
+ */
+export function pullBackPose(t) {
+    const { seconds, from, to } = PULL_BACK;
+    const u = Math.min(Math.max(t / seconds, 0), 1);
+    const E = 0.08; // the ease at each end, as a share of the whole
+    const ramp = (x) => (x < E ? (x * x) / (2 * E) : x > 1 - E ? 1 - E - ((1 - x) ** 2) / (2 * E) : x - E / 2);
+    const k = ramp(u) / (1 - E);
+    const tip = Math.min(Math.max((k - 0.15) / 0.75, 0), 1);
+    const DEG = Math.PI / 180;
+    return {
+        dist: from * Math.pow(to / from, k),
+        el: (22 + 56 * tip * tip * (3 - 2 * tip)) * DEG,
+        fov: 50 * DEG - 4 * DEG * k,
+        done: u >= 1,
+    };
 }
 
 /**

@@ -6,9 +6,13 @@ import { FULLSCREEN_VERT, COMPOSITE_FRAG } from '../utils/gargantuaShaders';
 import { EXOTIC_FRAGS } from '../utils/exoticShaders';
 import { blackbodyTable, BLACKBODY_MIN_K, BLACKBODY_MAX_K } from '../utils/blackbody';
 import { damp, nearestAngle, cameraFrame } from '../utils/gargantuaCamera';
-import { EXOTIC, DEFAULT_SKY, exoticQuality, clampExoticCamera, turnFrame } from '../utils/exoticScenes';
+import {
+    EXOTIC, DEFAULT_SKY, DEFAULT_BLOOM, exoticQuality, clampExoticCamera, turnFrame,
+} from '../utils/exoticScenes';
 import { traversePose } from '../utils/wormhole';
+import { pullBackPose } from '../utils/pinwheel';
 import { positions } from '../utils/roche';
+import { mixPose } from '../utils/tdeDirector';
 import { bakeExotic } from '../utils/exoticBake';
 import { createExoticScene } from './exoticSceneSetup';
 
@@ -23,6 +27,16 @@ import { createExoticScene } from './exoticSceneSetup';
 // through onHud a few times a second.
 
 const HUD_MS = 250;
+
+// Shots that fly themselves, by exoticScenes.js `scripted`: seconds in → where
+// the camera is. `any` input ends the ones that say so; the wormhole's can be
+// steered on the way through.
+const SCRIPTS = {
+    traverse: { pose: (t) => { const p = traversePose(t); return { dist: p.l, turn: p.turn, done: p.done }; } },
+    pullBack: { pose: pullBackPose, any: true },
+};
+// Real seconds a directed shot takes to swing over to where it should be.
+const JOIN = 2.4;
 
 export default function Exotic3D({ id, settings, shot, onHud, onShotDone, onLost }) {
     const mountRef = useRef(null);
@@ -130,7 +144,8 @@ export default function Exotic3D({ id, settings, shot, onHud, onShotDone, onLost
             magFilter: THREE.LinearFilter,
             minFilter: THREE.LinearFilter,
         });
-        const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.5, 0.8, 1.4);
+        const glare = { ...DEFAULT_BLOOM, ...def.bloom };
+        const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), glare.strength, glare.radius, glare.threshold);
 
         // ── sizing ───────────────────────────────────────────────────────────
         const size = { w: 1, h: 1, scale: 0, dpr: 1 };
@@ -158,31 +173,39 @@ export default function Exotic3D({ id, settings, shot, onHud, onShotDone, onLost
         const cam = { ...def.start, roll: 0, turn: 0 };
         const first = def.shots[def.shotOrder[0]];
         const goal = { dist: first.dist, az: def.start.az + 0.3, el: first.el, fov: first.fov, roll: 0, turn: 0 };
-        const look = [0, 0, 0];
+        let look = [0, 0, 0];
         let lookGoal = [0, 0, 0];
         let fade = 0;
         let appliedShot = null;
-        let traverse = null; // { t } while the wormhole's "Go through" runs
-        let following = false; // a shot that lets the scene frame itself
+        let script = null; // { t, ... } while a shot that flies itself runs
+        let shotNow = first;
+        // A scene that frames itself (the disruption) returns a `pose`: the
+        // camera swings over to it from wherever it was, then rides it, until
+        // the visitor takes the angle or the distance for themselves.
+        let directed = { t: JOIN, from: null, angle: true, dist: true };
         let lastInput = -1e9;
 
         const applyShot = (shotId) => {
             const s = def.shots[shotId] ?? first;
-            traverse = s.scripted ? { t: 0 } : null;
-            following = !!s.follow;
-            goal.dist = s.dist;
+            script = s.scripted ? { ...SCRIPTS[s.scripted], then: s.then, t: 0 } : null;
+            directed = {
+                t: s === shotNow ? JOIN : 0, from: { ...cam, look: [...look] }, angle: true, dist: true,
+            };
+            shotNow = s;
+            // Keck's picture of WR 104 ends at its second turn: go closer for it.
+            goal.dist = (settingsRef.current.view === 'keck' && s.keck) || s.dist;
             goal.el = s.el;
             goal.fov = s.fov;
             goal.turn = s.turn ?? 0;
             goal.roll = 0;
             lookGoal = s.target === 'accretor' ? [positions(settingsRef.current.q).xa, 0, 0] : [0, 0, 0];
             // Jump straight to the far side rather than flying through to it.
-            if (sceneId === 'wormhole' && Math.sign(goal.dist) !== Math.sign(cam.dist) && !traverse) {
+            if (sceneId === 'wormhole' && Math.sign(goal.dist) !== Math.sign(cam.dist) && !script) {
                 cam.dist = goal.dist * 1.6;
                 cam.turn = goal.turn;
                 fade = 0;
             }
-            if (traverse) cam.turn = 0;
+            if (script) cam.turn = 0;
         };
 
         // ── input ────────────────────────────────────────────────────────────
@@ -195,13 +218,20 @@ export default function Exotic3D({ id, settings, shot, onHud, onShotDone, onLost
             return Math.hypot(a.x - b.x, a.y - b.y) || 1;
         };
         const zoom = (factor) => {
-            if (traverse) { traverse = null; goal.dist = cam.dist; }
-            following = false;
+            if (script) { script = null; goal.dist = cam.dist; }
+            directed.dist = false;
             goal.dist *= factor;
             Object.assign(goal, clampExoticCamera(sceneId, goal));
             lastInput = performance.now();
         };
+        // Take over from a shot that any touch ends, from wherever it has got to.
+        const stopScript = () => {
+            if (!script?.any) return;
+            script = null;
+            Object.assign(goal, clampExoticCamera(sceneId, { ...goal, dist: cam.dist, az: cam.az, el: cam.el, fov: cam.fov }));
+        };
         const onDown = (e) => {
+            stopScript();
             canvas.setPointerCapture?.(e.pointerId);
             pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
             if (pointers.size === 2) { pinch = spread(); drag = null; } else drag = { x: e.clientX, y: e.clientY };
@@ -225,6 +255,7 @@ export default function Exotic3D({ id, settings, shot, onHud, onShotDone, onLost
             const flip = Math.cos(cam.turn) < 0 ? -1 : 1;
             goal.az -= flip * dx * 0.0045;
             goal.el += dy * 0.0035;
+            directed.angle = false;
             Object.assign(goal, clampExoticCamera(sceneId, goal));
             lastInput = performance.now();
         };
@@ -237,6 +268,8 @@ export default function Exotic3D({ id, settings, shot, onHud, onShotDone, onLost
             drag = pointers.size === 1 ? { ...rest } : null;
             if (!pointers.size) canvas.style.cursor = 'grab';
         };
+        const onKey = (e) => { if (!['Shift', 'Control', 'Alt', 'Meta', 'Tab'].includes(e.key)) stopScript(); };
+        window.addEventListener('keydown', onKey);
         const onWheel = (e) => {
             e.preventDefault();
             zoom(Math.exp(e.deltaY * 0.0012));
@@ -277,20 +310,25 @@ export default function Exotic3D({ id, settings, shot, onHud, onShotDone, onLost
                 applyShot(shotRef.current.id);
             }
 
-            if (traverse) {
-                traverse.t += dt;
-                const p = traversePose(traverse.t);
-                cam.dist = p.l;
-                cam.turn = p.turn;
-                goal.dist = p.l;
-                goal.turn = p.turn;
+            if (script) {
+                script.t += dt;
+                const p = script.pose(script.t);
+                cam.dist = p.dist;
+                cam.turn = p.turn ?? 0;
+                goal.dist = p.dist;
+                goal.turn = cam.turn;
+                if (p.el != null) { cam.el = p.el; goal.el = p.el; goal.fov = p.fov; }
                 if (p.done) {
-                    traverse = null;
-                    doneRef.current?.('through');
+                    const { then } = script;
+                    script = null;
+                    doneRef.current?.(then);
                 }
             } else {
                 if (s.cinematic && !drag && now - lastInput > 4000) goal.az += dt * 0.03;
-                cam.dist = damp(cam.dist, goal.dist, fade < 0.99 ? 0.8 : 1.6, dt);
+                const ease = fade < 0.99 ? 0.8 : 1.6;
+                cam.dist = def.logZoom
+                    ? Math.exp(damp(Math.log(cam.dist), Math.log(goal.dist), ease, dt))
+                    : damp(cam.dist, goal.dist, ease, dt);
                 cam.turn = damp(cam.turn, goal.turn, 1.6, dt);
             }
             cam.az = damp(cam.az, nearestAngle(cam.az, goal.az), 2.4, dt);
@@ -303,14 +341,24 @@ export default function Exotic3D({ id, settings, shot, onHud, onShotDone, onLost
             const q = exoticQuality(sceneId, s.quality);
             u.uStepScale.value = q.stepScale;
             u.uMaxSteps.value = q.maxSteps;
+
+            const hud = scene.update({ dt, s, u, cam, camR: u.uCamPos.value.length(), shot: shotNow }) ?? {};
+            if (hud.pose) {
+                directed.t += dt;
+                const k = directed.from ? Math.min(directed.t / JOIN, 1) : 1;
+                const p = mixPose(
+                    { ...directed.from }, { az: cam.az, el: cam.el, fov: cam.fov, ...hud.pose }, k * k * (3 - 2 * k),
+                );
+                look = [...p.look];
+                if (directed.dist) { cam.dist = p.dist; goal.dist = p.dist; }
+                if (directed.angle && hud.pose.az != null) {
+                    cam.az = p.az; goal.az = p.az;
+                    cam.el = p.el; goal.el = p.el;
+                    cam.fov = p.fov; goal.fov = p.fov;
+                }
+            }
             u.uTanHalfFov.value = Math.tan(cam.fov / 2);
             u.uPixelAngle.value = (2 * Math.tan(cam.fov / 2)) / u.uResolution.value.y;
-
-            const hud = scene.update({ dt, s, u, cam }) ?? {};
-            // The disruption's "Follow" shot: the scene says how far out.
-            if (following && hud.frameDist) {
-                goal.dist = clampExoticCamera(sceneId, { ...goal, dist: hud.frameDist }).dist;
-            }
             // A system that orbits (Roche) turns under a camera that holds
             // still: in its own turning frame the camera goes the other way
             // round and the sky turns with it.
@@ -319,6 +367,9 @@ export default function Exotic3D({ id, settings, shot, onHud, onShotDone, onLost
                 dist: Math.max(Math.abs(cam.dist), 1e-3), az: cam.az - turned, el: cam.el, roll: cam.roll,
             }), cam.turn);
             u.uCamPos.value.fromArray(f.pos.map((v, i) => v + look[i]));
+            // Looking at something beside the hole can put the camera on top of it.
+            const { keepOut } = def;
+            if (keepOut && u.uCamPos.value.length() < keepOut) u.uCamPos.value.setLength(keepOut);
             u.uCamRight.value.fromArray(f.right);
             u.uCamUp.value.fromArray(f.up);
             u.uCamFwd.value.fromArray(f.fwd);
@@ -326,6 +377,7 @@ export default function Exotic3D({ id, settings, shot, onHud, onShotDone, onLost
                 skyRot.setFromMatrix4(skyTurn.makeRotationZ(turned).premultiply(skyBase));
             }
 
+            scene.before?.(renderer, { u, q });
             renderer.setRenderTarget(target);
             traceQuad.render(renderer);
             bloom.render(renderer, null, target, dt, false);
@@ -347,7 +399,7 @@ export default function Exotic3D({ id, settings, shot, onHud, onShotDone, onLost
                 hudRef.current?.({
                     ...hud, dist: cam.dist, fps,
                     pixels: u.uResolution.value.x * u.uResolution.value.y,
-                    traversing: !!traverse,
+                    traversing: !!script,
                 });
             }
         };
@@ -356,6 +408,7 @@ export default function Exotic3D({ id, settings, shot, onHud, onShotDone, onLost
         return () => {
             cancelAnimationFrame(raf);
             ro.disconnect();
+            window.removeEventListener('keydown', onKey);
             canvas.removeEventListener('pointerdown', onDown);
             canvas.removeEventListener('pointermove', onMove);
             canvas.removeEventListener('pointerup', onUp);

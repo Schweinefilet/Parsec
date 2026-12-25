@@ -1098,71 +1098,90 @@ void main() {
 
 // ── WR 104's pinwheel ───────────────────────────────────────────────────────
 
-// How clumped the dust is, by when it left (in orbits) and where round the
-// cone: painted into `uClumps` once, since a clump keeps both all its life.
+// The dust's structure, by when it left (in orbits) and where round the cone:
+// painted into `uClumps` once, since a parcel keeps both all its life.
+//   r  how much dust: ridged filaments with knots along them
+//   g  how much further out than the rest it is thrown (−1..1), broad and smooth
+//   b  how late it condenses (0..1)
 // The pattern repeats every `span` orbits, so the clock can wrap without a
 // jump: over the last quarter orbit it fades into what came before zero.
 export const CLUMP_GLSL = /* glsl */ `
-float clumps(float orbit, float beta, float span) {
-    vec2 c = vec2(cos(beta), sin(beta)) * 2.2;
-    float n = fbm(vec3(orbit * 11.0, c), 3);
+float ridge(vec3 p) { return 1.0 - abs(snoise(p)); }
+vec3 dustNoise(float orbit, vec2 round) {
+    vec3 q = vec3(orbit * 5.0, round * 2.2);
+    float w1 = fbm(q * 0.9 + 3.1, 3), w2 = fbm(q * 0.9 - 7.7, 3);
+    vec3 p = q + vec3(1.1 * w1, 0.6 * w2, 0.6 * w1);
+    float big = 0.5 + 0.9 * fbm(p, 4);
+    float r1 = ridge(p * vec3(1.6, 1.5, 1.5) + 11.0);
+    float r2 = ridge(p * vec3(4.2, 3.4, 3.4) + 23.0);
+    float r3 = ridge(p * vec3(9.5, 7.0, 7.0) + 41.0);
+    float web = 0.5 * r1 * r1 * r1 + 0.32 * r2 * r2 * r2 + 0.18 * r3 * r3;
+    float dust = clamp(0.1 + 2.3 * web * smoothstep(0.05, 0.85, big + 0.25 * web), 0.0, 2.5);
+    float drift = fbm(vec3(orbit * 2.1 + 31.0, round * 1.15), 2) * 1.5;
+    float late = 0.5 + 0.75 * fbm(vec3(orbit * 6.0 - 17.0, round * 1.9), 3);
+    return vec3(dust, clamp(drift, -1.0, 1.0), clamp(late, 0.0, 1.0));
+}
+vec3 clumps(float orbit, float beta, float span) {
+    vec2 c = vec2(cos(beta), sin(beta));
+    vec3 n = dustNoise(orbit, c);
     float k = smoothstep(span - 0.25, span, orbit);
-    if (k > 0.0) {
-        n = mix(n, fbm(vec3((orbit - span) * 11.0, c), 3), k) / sqrt(k * k + (1.0 - k) * (1.0 - k));
-    }
-    return 0.25 + 1.5 * smoothstep(-0.35, 0.55, n);
+    if (k > 0.0) n = mix(n, dustNoise(orbit - span, c), k);
+    return n;
 }
 `;
 
-export const PINWHEEL_FRAG = /* glsl */ `
-${HEADER}
-
+// Where the dust and the shock are, shared by the pass that marches them.
+const PINWHEEL_UNIFORMS = /* glsl */ `
 #define CLUMP_PERIODS ${CLUMP_PERIODS}.0
 
 uniform float uTheta;   // the cone's half-angle
-uniform float uWidth;   // the dust shell's angular thickness
+uniform float uWidth;   // the dust shell's angular half-thickness
 uniform float uV;       // AU per day
 uniform float uPeriod;  // days
 uniform float uSkew;    // how far the cone trails the orbit
 uniform float uR0;      // where dust forms
 uniform float uRMax;
 uniform float uDays;    // time, wrapped to CLUMP_PERIODS orbits
-uniform sampler2D uClumps;
+uniform sampler2D uClumps;    // r how much dust, g how late it condenses
+uniform sampler2D uClumpsFar; // the same, averaged along
+uniform sampler2D uDrift;     // how far ahead of the rest it is thrown
 uniform vec3 uStarA;    // the Wolf–Rayet star
 uniform vec3 uStarB;    // the O/B star
-uniform float uGain;
+uniform float uStarDim; // how much of their light gets through the dust
+uniform float uOpacity;
+uniform sampler2D uGlow; // utils/pinwheel.js midInfrared() and, in a, the 2.2 µm glow, by ln r
+uniform vec2 uGlowR;
+uniform float uKeck;    // 0 the mid-infrared, 1 Keck's 2.2 µm
+uniform float uEngine;  // 1 in among the stars
+uniform vec3 uNose;     // the shock's bow: nose, curve, cot θ
+uniform sampler2D uDust;
+uniform float uDustPixel;
+`;
 
-// Where x is against the dust shell: when what is there left (utils/pinwheel.js
-// coneAxis() is the way the cone pointed then, trailing the orbit a little
-// because the stars move while the wind crosses the gap) and its angle off
-// the cone's axis.
-float offAxis(vec3 x, float r, out float tau, out vec2 ax) {
-    tau = uDays - r / uV;
-    float a = 6.2831853 * tau / uPeriod - uSkew;
-    ax = vec2(cos(a), sin(a));
-    return acos(clamp(dot(x.xy, ax) / r, -1.0, 1.0));
+// The dust, the winds and the shock, at about a CSS pixel a ray: their light,
+// already stretched for display, and what gets through them.
+export const PINWHEEL_DUST_FRAG = /* glsl */ `
+${HEADER}
+${PINWHEEL_UNIFORMS}
+
+// Some parcels are thrown out a little ahead of the rest, and a little faster
+// (AU, and AU per AU flown).
+const vec2 DRIFT = vec2(3.5, 0.0058);
+
+float halfErf(float x) {
+    float x2 = x * x;
+    float e = sqrt(1.0 - exp(-x2 * (1.2732395 + 0.147 * x2) / (1.0 + 0.147 * x2)));
+    return x < 0.0 ? -0.5 * e : 0.5 * e;
 }
 
-// utils/pinwheel.js dustDensity(), clumped.
-float dust(vec3 x, float r) {
-    float tau;
-    vec2 ax;
-    float psi = offAxis(x, r, tau, ax);
-    if (abs(psi - uTheta) > 3.0 * uWidth || r < uR0 * 0.9) return 0.0;
-    float d = (psi - uTheta) / uWidth;
-    // Where round the cone this parcel left from: with its departure time,
-    // fixed for the parcel, so the clumps fly out with the dust.
-    float beta = atan(x.z, ax.x * x.y - ax.y * x.x);
-    float clump = textureLod(uClumps, vec2(tau / (uPeriod * CLUMP_PERIODS), beta / 6.2831853), 0.0).r;
-    float onset = smoothstep(uR0 * 0.9, uR0 * 1.5, r);
-    return exp(-d * d) * onset * clump / (r * r);
-}
-
-// The 2.2 µm glow of dust at r: utils/pinwheel.js dustTemperature() into
-// kBandPlanck().
-float kBand(float r) {
-    float T = 1500.0 * pow(max(r, 1.0) / uR0, -0.4);
-    return 1.0 / (exp(6540.0 / T) - 1.0);
+// What a parcel is like, by when it left and where round the cone. From far off
+// a pixel covers many texels along and few round, so there is a second map with
+// that much already averaged.
+vec2 parcel(float tau, float beta, float px) {
+    vec2 at = vec2(tau / (uPeriod * CLUMP_PERIODS), beta / 6.2831853);
+    float k = smoothstep(0.5, 1.6, px);
+    vec2 n = k < 1.0 ? textureLod(uClumps, at, 0.0).rg : vec2(0.0);
+    return k > 0.0 ? mix(n, textureLod(uClumpsFar, at, max(log2(px / 2.7), 0.0)).rg, k) : n;
 }
 
 // Infrared false colour, as the Keck images are shown: black through red
@@ -1175,90 +1194,312 @@ vec3 heat(float x) {
     return mix(c, vec3(1.0, 0.97, 0.92), smoothstep(0.9, 1.2, x));
 }
 
+// An asinh stretch on the brightest band, the other two kept in proportion: a
+// bright turn keeps its detail and its colour instead of clipping to white.
+vec3 stretch(vec3 c) {
+    float top = max(c.r, max(c.g, c.b));
+    if (top <= 0.0) return vec3(0.0);
+    float red = max(c.r, 1e-3 * top);
+    // The differences between bands drawn out, as those pictures' are: 15 µm most,
+    // since it says so nearly the same as 21 µm that all warm dust came out mustard.
+    vec3 hue = vec3(1.0, pow(c.g / red, 4.5), pow(c.b / red, 2.2));
+    hue.g = min(hue.g, 0.52 * (hue.r + hue.b));
+    hue /= max(hue.r, max(hue.g, hue.b));
+    float v = log(top + sqrt(top * top + 1.0)) * 0.5;
+    // A toe, so the thin haze between two turns stays dark.
+    return hue * v * v / (v + 0.2) * 1.25;
+}
+
+// The mean of a Gaussian of unit width from a to b.
+float gauss(float a, float b) {
+    return abs(b - a) > 0.02 ? 1.7724539 * (halfErf(b) - halfErf(a)) / (b - a) : exp(-0.25 * (a + b) * (a + b));
+}
+
+// utils/pinwheel.js marchDust(), going from shell to shell. The shell is thinner
+// than any even step worth taking, and stepping over it is what drew ripples
+// between the turns. But where it is next is known: seen from the hole's axis,
+// a point's angle round the orbit has to come within a fixed phase of the cone's.
+// So a ray jumps to just short of there, and through the shell takes a few steps
+// with its Gaussian integrated exactly between them.
+vec4 dust(vec3 ro, vec3 rd) {
+    float bq = dot(ro, rd);
+    // From in among the stars the near turns hide the far ones.
+    // Nor does it need as many from the side, where each hides the next.
+    float far = length(ro);
+    float rOut = mix(uR0, uRMax, mix(0.4, mix(0.62, 1.0, smoothstep(0.35, 0.85, abs(ro.z) / far)), smoothstep(300.0, 1500.0, far)));
+    float disc = bq * bq - dot(ro, ro) + rOut * rOut;
+    if (disc <= 0.0) return vec4(0.0, 0.0, 0.0, 1.0);
+    float sq1 = sqrt(disc);
+    float t0 = max(-bq - sq1, 0.0), t1 = -bq + sq1;
+    // The cone sweeps round in the orbit's plane, so no dust is ever
+    // further from it than the cone is wide: the ray only matters where
+    // it is inside that wedge, z² < k²(x² + y²), between the roots of a
+    // quadratic or outside them.
+    float k = tan(min(uTheta + 2.5 * uWidth, 1.5));
+    float qa = rd.z * rd.z - k * k * dot(rd.xy, rd.xy);
+    float qb = ro.z * rd.z - k * k * dot(ro.xy, rd.xy);
+    float qc = ro.z * ro.z - k * k * dot(ro.xy, ro.xy);
+    float qd = qb * qb - qa * qc;
+    float ga = 1e9, gb = -1e9; // the stretch between, when that is the empty part
+    if (qd > 0.0 && abs(qa) > 1e-7) {
+        // Written so that neither root is a small difference of large numbers.
+        float q = -(qb + (qb < 0.0 ? -1.0 : 1.0) * sqrt(qd));
+        float ra = q / qa, rb = abs(q) > 1e-12 ? qc / q : ra;
+        float r1 = qa > 0.0 ? min(ra, rb) : max(ra, rb), r2 = qa > 0.0 ? max(ra, rb) : min(ra, rb);
+        if (qa > 0.0) {
+            t0 = max(t0, r1);
+            t1 = min(t1, r2);
+        } else {
+            ga = r2;
+            gb = r1;
+        }
+    } else if (qa > 0.0) {
+        t1 = t0;
+    }
+
+    float turn = 6.2831853 / (uV * uPeriod); // radians the spiral winds in an AU
+    float cosT = cos(uTheta), sinT = sin(uTheta);
+    vec3 light = vec3(0.0), depth = vec3(0.0);
+    float keck = 0.0, keckDepth = 0.0;
+    float t = t0, hop = 0.0;
+    float dWas = 1e3, rWas = 0.0, wWas = 1.0, gWas = 0.0;
+    vec2 nWas = vec2(0.0);
+    float vWas = 0.0;
+    bool jumped = false;
+    for (int i = 0; i < MAX_STEPS; i++) {
+        if (t > ga && t < gb) { t = gb; dWas = 1e3; }
+        if (i >= uMaxSteps || t >= t1 || depth.r > 3.6) break;
+        vec3 x = ro + t * rd;
+        float r = max(length(x), 1e-3);
+        float toward = -dot(x, rd); // how far on it is closest to the stars
+        if (r < uR0 * 0.9) {
+            // Out the far side of the dust-free middle.
+            t += max(toward + sqrt(max(toward * toward - r * r + uR0 * uR0 * 0.82, 0.0)), 0.5);
+            dWas = 1e3;
+            continue;
+        }
+        float mu = -toward / r;
+        float tau = uDays - r / uV;
+        float a = turn * uV * tau - uSkew;
+        vec2 ax = vec2(cos(a), sin(a));
+        float beta = atan(x.z, ax.x * x.y - ax.y * x.x);
+        // Moved by how far ahead of the rest this parcel was thrown.
+        a += turn * textureLod(uDrift, vec2(tau / (uPeriod * CLUMP_PERIODS), beta / 6.2831853), 0.0).r * (DRIFT.x + DRIFT.y * r);
+        ax = vec2(cos(a), sin(a));
+        float c = dot(x.xy, ax) / r, side = (ax.x * x.y - ax.y * x.x) / r;
+        float psi = acos(clamp(c, -1.0, 1.0));
+        float d = psi - uTheta;
+        // No thinner than the ray is wide: a line finer than a pixel is spread
+        // over it, as faintly, instead of breaking up.
+        float px = t * uDustPixel, ray = 0.6 * px * turn;
+        float w = sqrt(uWidth * uWidth + min(ray * ray, 0.12));
+        // How fast d is changing, and so where it got to half way here: a ray that
+        // skims a turn's edge dips into the shell and out again in one step.
+        float v = -((dot(rd.xy, ax) - c * mu) / r - side * turn * mu) / max(sin(psi), 0.05);
+        float dm = 0.5 * (d + dWas) + 0.125 * hop * (vWas - v);
+        // A jump that came down in the shell, or past it, or dipped through it, goes
+        // back half way: the drift, which changes from place to place, wasn't in its
+        // reckoning.
+        if (jumped && hop > 0.4 * w * min(1.0 / turn, r) && (d * dWas < 0.0 || abs(d) < 1.8 * w || (min(abs(d), abs(dWas)) < 6.0 * w && (dm * d < 0.0 || abs(dm) < 1.8 * w))) && dWas < 100.0) {
+            hop *= 0.5;
+            t -= hop;
+            continue;
+        }
+        float g = exp(-min(d * d / (w * w), 9.0));
+        // Averaged over the step it stands for: a ray skimming along the shell takes
+        // long ones, and single samples of the clumps made false grain of them.
+        vec2 n = abs(d) < 3.0 * w || d * dWas < 0.0 ? parcel(tau, beta, jumped ? px : mix(px, max(px, 0.7 * hop * (abs(mu) + 200.0 * sqrt(max(1.0 - mu * mu, 0.0)) / (r * sinT))), smoothstep(0.35, 1.1, px))) : vec2(0.0);
+        if (min(abs(d), abs(dWas)) < 3.0 * w || d * dWas < 0.0) {
+            float wm = 0.5 * (w + wWas), rm = (r * (g + 1e-5) + rWas * (gWas + 1e-5)) / (g + gWas + 2e-5);
+            // Along the curve through both ends, in two straight halves.
+            float a0 = dWas / wm, b0 = d / wm, m0 = jumped ? 0.5 * (a0 + b0) : dm / wm;
+            float across = 0.5 * (gauss(a0, m0) + gauss(m0, b0));
+            vec2 nm = (n * g + nWas * gWas) / max(g + gWas, 1e-5);
+            // Dust doesn't switch on at one radius: each clump condenses
+            // when it has cooled enough, some sooner than others.
+            float from = uR0 * (0.95 + 1.15 * nm.g);
+            float born = smoothstep(from * 0.92, from * 1.45, rm);
+            float col = dWas > 100.0 ? 0.0 : hop * across * (uWidth / wm) * born * (1.0 - smoothstep(0.88 * rOut, rOut, rm)) * nm.r / (rm * rm);
+            vec4 glow = textureLod(uGlow, vec2((log(rm) - uGlowR.x) * uGlowR.y, 0.5), 0.0);
+            // Finer light, more of it stopped: carbon dust's opacity goes about as 1/λ.
+            vec3 dt = col * uOpacity * vec3(0.37, 0.51, 1.0);
+            vec3 lit = mix(1.0 - 0.5 * dt, (1.0 - exp(-dt)) / max(dt, vec3(1e-3)), step(vec3(1e-2), dt));
+            light += exp(-depth) * glow.rgb * col * lit;
+            depth += dt;
+            keck += exp(-keckDepth) * glow.a * col;
+            keckDepth += col * uOpacity * 0.6;
+        }
+        vWas = v; dWas = d; rWas = r; wWas = w; gWas = g; nWas = n;
+
+        float rho2 = max(dot(x.xy, x.xy), 1e-4);
+        float bend = turn * (1.0 - mu * mu) / r; // how fast the winding rate itself changes
+        jumped = abs(d) >= 2.4 * w;
+        if (!jumped) {
+            // Through the shell, by how fast the angle off it is changing.
+            float rate = abs(v);
+            // Where it skims a turn's edge that is nothing for a moment, and only the
+            // spiral's own winding says how soon it will be more.
+            // Finer close by, where each step's clumps can be told apart.
+            float go = mix(0.8, 2.1, smoothstep(0.2, 1.0, px)) * w * uStepScale;
+            bend += turn * turn * max(1.0, abs(c) / max(sin(psi), 0.05));
+            hop = 2.0 * go / (rate + sqrt(rate * rate + 4.0 * bend * go) + 1e-6);
+        } else {
+            // On to the next, by the phase between the cone's axis and here: it is
+            // met at ±open, whichever comes next.
+            float spin = x.x * rd.y - x.y * rd.x;
+            float rate = -turn * mu - spin / rho2;
+            float p = atan(-side, c) * (rate < 0.0 ? -1.0 : 1.0);
+            float open = acos(min(cosT * r / sqrt(rho2), 1.0));
+            // Ahead, and behind: the phase can slow, stop and come back the other way.
+            float on = p < -open ? -open - p : p < open ? open - p : 6.2831853 - open - p;
+            float back = p > open ? p - open : p > -open ? p + open : 6.2831853 - open + p;
+            float margin = 2.0 * w * sinT / max(sin(open), 0.25);
+            on = 0.93 * max(on - margin, 0.5 * w);
+            back = 0.93 * max(back - margin, 0.5 * w);
+            rate = abs(rate);
+            bend = 1.5 * (bend + 2.0 * abs(spin * dot(x.xy, rd.xy)) / (rho2 * rho2)) + 1e-7;
+            hop = min(2.0 * on / (rate + sqrt(rate * rate + 2.0 * bend * on)),
+                      2.0 * back / max(sqrt(rate * rate + 2.0 * bend * back) - rate, 1e-6));
+            if (toward > 0.0) hop = min(hop, max(toward, 0.03 * r));
+            // Close in, the cone's edge moves up and down as well as round: no further
+            // there than the angle between it and here can close.
+            float safe = max(abs(d) - 1.4 * w, 0.3 * w) / (sqrt(max(1.0 - mu * mu, 0.0)) / r + turn * abs(mu));
+            hop = min(hop, safe * mix(1.0, 6.0, smoothstep(1.5, 5.0, r / uR0)));
+            hop = min(hop, 0.6 * r);
+        }
+        t += hop;
+    }
+    vec3 mid = stretch(light * mix(1100.0, 210.0, uEngine) * min(pow(0.463 / tan(min(uTheta, 1.5)), 0.8), 1.15));
+    vec3 two = heat(log(1.0 + keck * 1e8) / log(1.0 + 1e8 * 6e-5)) * 1.1;
+    float through = mix(exp(-dot(depth, vec3(0.3333))), exp(-keckDepth), uKeck);
+    return vec4(mix(mid, two, uKeck), through);
+}
+
+// In among the stars: the Wolf–Rayet star's wind, dense enough to glow, and
+// the shock where the O/B star's holds it off. Hot gas like this shines in
+// X-rays and radio; how it looks here is a display choice, and the credit
+// says so. Its shape is utils/pinwheel.js shockBow(), swept back by the orbit.
+vec4 engine(vec3 ro, vec3 rd) {
+    const float REACH = 46.0;
+    float bq = dot(ro, rd);
+    float disc = bq * bq - dot(ro, ro) + REACH * REACH;
+    if (disc <= 0.0) return vec4(0.0, 0.0, 0.0, 1.0);
+    float t = max(-bq - sqrt(disc), 0.0), t1 = -bq + sqrt(disc);
+    float turn = 6.2831853 / uPeriod;
+    float now = turn * uDays - uSkew;
+    vec3 col = vec3(0.0);
+    float trans = 1.0, dWas = 1e3, tWas = t;
+    for (int i = 0; i < 170; i++) {
+        if (t >= t1 || trans < 0.01) break;
+        vec3 x = ro + t * rd;
+        vec3 q = x - uStarB;
+        float db = length(q), da = length(x - uStarA);
+        // What is here left the nose a while ago, when the stars were further back round.
+        float a = now - turn * db / uV;
+        vec2 ax = vec2(cos(a), sin(a));
+        float s = dot(q.xy, ax);
+        vec2 off = vec2(ax.x * q.y - ax.y * q.x, q.z);
+        float rho = length(off);
+        float slope = uNose.z;
+        float root = sqrt(uNose.y * uNose.y + rho * rho * slope * slope);
+        float lead = slope * slope * rho / root;
+        // Signed distance to the bow, near enough; inside it is the O/B star's side.
+        float d = (s + uNose.x + uNose.y - root) / sqrt(1.0 + lead * lead);
+        float thick = 0.022 + 0.03 * db;
+        float dt = clamp(min(max(0.7 * abs(d), 1.0 * thick), 0.42 * da + 0.05), 0.03, 7.0);
+        if (dWas < 1e2) {
+            float h = t - tWas;
+            float u0 = dWas / thick, u1 = d / thick;
+            float sheet = abs(u1 - u0) > 0.02 ? 1.7724539 * (halfErf(u1) - halfErf(u0)) / (u1 - u0) : exp(-u1 * u1);
+            // The gas in it streams away, in the clumps that will be the dust's.
+            float beta = atan(off.y, off.x);
+            float lumps = min(abs(u0), abs(u1)) < 2.5 || u0 * u1 < 0.0 ? textureLod(uClumps, vec2((uDays - db * 1.6 / uV) / (uPeriod * CLUMP_PERIODS) * 7.0, beta / 6.2831853), 0.0).r : 0.0;
+            float far = db / uNose.x;
+            // Hardest at the nose, where the winds meet head on.
+            float hard = 1.0 / (1.0 + 0.32 * far * far) + 0.03 / (1.0 + 0.02 * db * db);
+            vec3 hot = mix(vec3(0.62, 0.66, 1.25), vec3(1.15, 0.5, 0.2), smoothstep(1.5, 26.0, db));
+            col += trans * hot * sheet * h * hard / uNose.x * (0.3 + lumps) * 1.5;
+            // The wind: density 1/r², its glow the square of that, in strands
+            // flying straight out. None of it gets past the shock.
+            if (d < 0.0) {
+                vec3 e = (x - uStarA) / da;
+                float strand = textureLod(uClumps, vec2((uDays - da / uV) / (uPeriod * CLUMP_PERIODS) * 11.0, 0.5 + 0.23 * e.x + 0.37 * e.z + 0.11 * e.y), 0.0).r;
+                float g = 1.0 / (da * da + 0.02);
+                col += trans * vec3(0.5, 0.78, 1.0) * h * (0.045 * g * sqrt(g) * (0.35 + 1.1 * strand) + 0.012 * g);
+            } else {
+                float g = 1.0 / (db * db + 0.01);
+                col += trans * vec3(0.45, 0.6, 1.0) * h * 0.007 * g;
+            }
+        }
+        dWas = d;
+        tWas = t;
+        t += dt;
+    }
+    return vec4(col, trans);
+}
+
+void main() {
+    vec3 rd = primaryRay();
+    vec4 g = dust(uCamPos, rd);
+    if (uEngine > 0.0) {
+        // Inside the dust's empty middle: in front of half of it and behind the
+        // other half, near enough.
+        vec4 e = engine(uCamPos, rd);
+        g.rgb = g.rgb * mix(1.0, e.a, uEngine) + uEngine * e.rgb * sqrt(g.a);
+        g.a *= mix(1.0, e.a, uEngine);
+    }
+    outColor = vec4(sane(g.rgb), clamp(g.a, 0.0, 1.0));
+}
+`;
+
+export const PINWHEEL_FRAG = /* glsl */ `
+${HEADER}
+${PINWHEEL_UNIFORMS}
+
+// The dust, scaled up through a Catmull–Rom cubic (nine taps, Sigg &
+// Hadwiger's trick): as sharp as it was marched, without the squares.
+vec4 dustAt(vec2 uv) {
+    vec2 size = vec2(textureSize(uDust, 0));
+    vec2 p = uv * size;
+    vec2 c = floor(p - 0.5) + 0.5;
+    vec2 f = p - c;
+    vec2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f));
+    vec2 w1 = 1.0 + f * f * (-2.5 + 1.5 * f);
+    vec2 w2 = f * (0.5 + f * (2.0 - 1.5 * f));
+    vec2 w3 = f * f * (-0.5 + 0.5 * f);
+    vec2 w12 = w1 + w2;
+    vec2 p0 = (c - 1.0) / size, p3 = (c + 2.0) / size, p12 = (c + w2 / w12) / size;
+    vec4 s = (textureLod(uDust, vec2(p0.x, p0.y), 0.0) * w0.x + textureLod(uDust, vec2(p12.x, p0.y), 0.0) * w12.x + textureLod(uDust, vec2(p3.x, p0.y), 0.0) * w3.x) * w0.y
+        + (textureLod(uDust, vec2(p0.x, p12.y), 0.0) * w0.x + textureLod(uDust, vec2(p12.x, p12.y), 0.0) * w12.x + textureLod(uDust, vec2(p3.x, p12.y), 0.0) * w3.x) * w12.y
+        + (textureLod(uDust, vec2(p0.x, p3.y), 0.0) * w0.x + textureLod(uDust, vec2(p12.x, p3.y), 0.0) * w12.x + textureLod(uDust, vec2(p3.x, p3.y), 0.0) * w3.x) * w3.y;
+    return max(s, vec4(0.0));
+}
+
 void main() {
     vec3 rd = primaryRay();
     vec3 ro = uCamPos;
-    float jit = hash3(vec3(gl_FragCoord.xy, floor(fract(uTime * 0.37) * 4096.0))).x;
+    vec4 g = dustAt(vUv);
+    vec3 col = g.rgb;
+    // Keck's view is a picture of the dust alone; the sky stays back.
+    col += sky(rd) * min(g.a, 1.0) * mix(0.8, 0.35, uKeck);
 
-    float I = 0.0;
-    float bq = dot(ro, rd);
-    float cq = dot(ro, ro) - uRMax * uRMax;
-    float disc = bq * bq - cq;
-    if (disc > 0.0) {
-        float sq = sqrt(disc);
-        float t0 = max(-bq - sq, 0.0), t1 = -bq + sq;
-        // The cone sweeps round in the orbit's plane, so no dust is ever
-        // further from it than the cone is wide: the ray only matters where
-        // it is inside that wedge, z² < k²(x² + y²), between the roots of a
-        // quadratic or outside them.
-        float k = tan(min(uTheta + 3.0 * uWidth, 1.5));
-        float qa = rd.z * rd.z - k * k * dot(rd.xy, rd.xy);
-        float qb = ro.z * rd.z - k * k * dot(ro.xy, rd.xy);
-        float qc = ro.z * ro.z - k * k * dot(ro.xy, ro.xy);
-        float qd = qb * qb - qa * qc;
-        float ga = 1e9, gb = -1e9; // the stretch between, when that is the empty part
-        if (qd > 0.0 && abs(qa) > 1e-7) {
-            float r1 = (-qb - sqrt(qd)) / qa, r2 = (-qb + sqrt(qd)) / qa;
-            if (qa > 0.0) {
-                t0 = max(t0, r1);
-                t1 = min(t1, r2);
-            } else {
-                ga = r2;
-                gb = r1;
-            }
-        } else if (qa > 0.0) {
-            t1 = t0;
-        }
-        // How fast the spiral's angle changes along r: the sphere tracing's
-        // speed limit.
-        float turn = 6.2831853 / (uV * uPeriod);
-        float t = t0;
-        float first = jit;
-        for (int i = 0; i < MAX_STEPS; i++) {
-            if (t > ga && t < gb) t = gb;
-            if (i >= uMaxSteps || t >= t1) break;
-            vec3 x = ro + t * rd;
-            float r = max(length(x), 1e-3);
-            float tau;
-            vec2 ax;
-            // How far, in angle, from the shell.
-            float gap = abs(offAxis(x, r, tau, ax) - uTheta) - 3.0 * uWidth;
-            float dt = clamp(uStepScale * r, 0.25, 30.0);
-            if (gap > 0.0) {
-                dt = max(dt, 0.7 * gap / (turn + 1.0 / r));
-            } else if (r < uR0 * 0.9) {
-                dt = max(dt, uR0 * 0.9 - r);
-            } else {
-                // In the shell: step on, and take the sample half a step on,
-                // jittered the first time.
-                dt *= first;
-                first = 1.0;
-                vec3 xm = ro + (t + 0.5 * dt) * rd;
-                float rm = length(xm);
-                I += dust(xm, rm) * kBand(rm) * dt;
-            }
-            t += dt;
-        }
-    }
-
-    // A log stretch, as infrared images of it are shown: the dust a turn
-    // out is a hundred times fainter than the dust at the onset.
-    float x = log(1.0 + I * uGain) / log(1.0 + uGain * 6e-5);
-    vec3 col = heat(x) * 1.4;
-
-    // The two stars, far too close together and too small to resolve
-    // except from close in.
+    // The two stars: discs from close in, points from anywhere else.
     for (int k = 0; k < 2; k++) {
-        vec3 sp = k == 0 ? uStarA : uStarB;
-        vec3 cs = sp - ro;
+        vec3 cs = (k == 0 ? uStarA : uStarB) - ro;
         float tc = dot(cs, rd);
         if (tc <= 0.0) continue;
-        float d2 = (dot(cs, cs) - tc * tc) / (tc * tc);
-        float px = uPixelAngle * uPixelAngle;
-        vec3 sc = k == 0 ? vec3(0.75, 0.85, 1.0) : vec3(0.85, 0.9, 1.0);
-        col += sc * (1.6 * exp(-d2 / (px * 2.5)) + 0.1 * exp(-d2 / (px * 60.0)));
+        float off = sqrt(max(dot(cs, cs) - tc * tc, 0.0)) / tc;
+        // The O/B star's face is sharp; the Wolf–Rayet star's is its wind,
+        // thinning outwards, round a core too small and hot to see.
+        float size = (k == 0 ? 0.03 : 0.05) / tc;
+        float px = max(uPixelAngle, size);
+        vec3 tint = k == 0 ? vec3(0.8, 0.95, 1.1) : vec3(0.55, 0.72, 1.35);
+        float q = off / px;
+        float disc = k == 0 ? exp(-q * q * 0.8) : 1.0 - smoothstep(0.85, 1.15, q);
+        float near = mix(1.0, 0.45, uEngine);
+        float halo = 0.12 * exp(-q * 0.55) + 0.02 / (1.0 + 0.06 * q * q) * near;
+        col += tint * uStarDim * ((k == 0 ? 3.2 : 4.2) * disc + halo * (k == 0 ? 2.0 : 1.3));
     }
-    col += sky(rd) * 0.5;
     outColor = vec4(sane(col), 1.0);
 }
 `;
@@ -1424,18 +1665,87 @@ void main() {
 
 // ── tidal disruption ────────────────────────────────────────────────────────
 
+// The disk's turbulence over (angle, ln r): two copies on their own seeds and
+// their average round each ring, painted into `uDiskMap` once. Drawn out along
+// the orbit and leaning back, the way a disk turning like this shears
+// everything in it.
+export const TDE_DISK_GLSL = /* glsl */ `
+float tdeRings(float lr) {
+    return 0.5 + 0.5 * snoise(vec3(lr * 19.0, 3.7, 1.3)) * 0.6 + 0.2 * snoise(vec3(lr * 47.0, 8.1, 2.9));
+}
+float tdeGas(float lr, float ang, float seed) {
+    float a = ang + 2.0 * lr;
+    vec3 q = vec3(cos(a) * 1.7, sin(a) * 1.7, lr * 7.0 + seed);
+    float warp = fbm(q * 0.8 + 4.0, 3);
+    float n = fbm(q + vec3(0.0, 0.0, 1.3 * warp), 6);
+    float b = ang + 3.4 * lr;
+    float fine = 1.0 - abs(fbm(vec3(cos(b) * 5.0, sin(b) * 5.0, lr * 34.0 + seed * 3.0 + 2.0 * warp), 4)) * 2.2;
+    float d = smoothstep(-0.55, 0.6, n) * (0.55 + 0.6 * max(fine, 0.0));
+    return d * mix(0.55, 1.15, tdeRings(lr + 0.05 * warp));
+}
+`;
+
+// Threads in the stream: over where the gas came from, along the star by
+// across it, so they are drawn out with it. Long ridges, knots along them.
+export const FILAMENT_GLSL = /* glsl */ `
+float filaments(vec2 p) {
+    // Periodic along, so nothing shows at the seam.
+    float a = p.x * 6.2831853;
+    vec3 q = vec3(cos(a) * 3.5, sin(a) * 3.5, p.y * 5.0);
+    float warp = fbm(q * 0.6, 3);
+    float r1 = 1.0 - abs(snoise(vec3(q.xy * 0.45, p.y * 8.0 + 2.2 * warp))) * 1.3;
+    float r2 = 1.0 - abs(snoise(vec3(q.xy * 0.8 + 3.0, p.y * 19.0 + 3.0 * warp))) * 1.4;
+    float knots = 0.5 + 0.5 * snoise(vec3(q.xy * 0.9, p.y * 5.0 + 9.0));
+    float n = 0.6 * max(r1, 0.0) * max(r1, 0.0) + 0.4 * max(r2, 0.0) * max(r2, 0.0);
+    return clamp(n * (0.6 + 0.8 * knots), 0.0, 1.5);
+}
+`;
+
+// A white dwarf's face: broad mottling, barely there.
+export const STAR_FACE_GLSL = /* glsl */ `
+vec3 starFace(vec3 d) {
+    float warp = fbm(d * 2.0, 3);
+    float n = fbm(d * 5.0 + 1.5 * warp, 5), g = fbm(d * 16.0 + 7.0, 3);
+    return vec3(0.5 + 0.5 * n + 0.18 * g);
+}
+`;
+
 export const TDE_FRAG = /* glsl */ `
 ${HEADER}
 
 uniform sampler2D uDebris;  // utils/debrisRaster.js: Σ, ΣT, Σvx, Σvy over ln r × angle
-uniform vec2 uLogR;         // its ln r range
+uniform sampler2D uFrom;    // utils/debrisGpu.js: Σs, Σc, Σs², Σ·puff
+uniform sampler2D uPuffs;   // the shocked gas, like uDebris but coarser
+uniform float uThreads;     // 1 where the GPU could draw uFrom, 0 where it couldn't
+uniform sampler2D uFilaments;
+uniform vec3 uDrawn;        // 0 as the star lets go, 1 once its gas has drawn out into threads; once its edges have frayed; once only the trickle is left
+uniform vec2 uLogR;         // the raster's ln r range
+uniform vec2 uTurn;         // the angle at its middle, and how much of a turn it covers
+uniform vec2 uPuffLogR;
 uniform float uDebrisGain;
-uniform float uKappa;       // opacity per unit Σ
-uniform vec4 uStar;         // the star while it holds together: centre, radius
-uniform vec3 uStarAxis;     // the line to the hole, which the tide stretches it along
-uniform float uStarStretch;
+uniform float uKappa;       // the stream's opacity per unit Σ
+uniform sampler2D uDisk;    // utils/viscousDisk.js by ln r: Σ, T, eccentricity x and y
+uniform vec2 uDiskLogR;     // ln r at its first edge, 1 / its span
+uniform float uDiskKappa;
+uniform float uDiskGain;
+uniform float uDiskOn;
+uniform sampler2D uDiskMap; // the turbulence: angle × ln r
+uniform vec2 uMapLogR;
+uniform vec3 uWind;         // M each copy has been turning for, and the second's share
+uniform float uBlur;        // M of orbit in one frame: what turns too fast to see smears out
+uniform vec4 uStar;         // the star while it holds together: centre, then unused
+uniform vec3 uStarAxis;     // its long axis, in the plane
+uniform vec3 uStarSize;     // half-lengths: along that, across it, out of the plane
 uniform float uStarFade;    // 1 whole, 0 gone
 uniform float uStarTemp;
+uniform samplerCube uStarMap;
+uniform vec4 uFlash;        // where the stream strikes itself, how hard (1 is typical), how big
+uniform sampler2D uPast;    // that power over the last uFan.y M, newest first
+uniform vec3 uFan;          // on, M of history, speed of the gas thrown off
+uniform float uFanFlow;
+
+// The edge of the shadow without spin: rays aimed closer than this fall in.
+#define B_CRIT 5.19615242
 
 float erfApprox(float x) {
     float x2 = x * x;
@@ -1444,17 +1754,26 @@ float erfApprox(float x) {
     return x < 0.0 ? -e : e;
 }
 
-// The debris's thickness: the stream is held thin by its own gravity, about
-// the star's size; the hot ring it settles into puffs up.
-float debrisH(float r) {
-    return 0.35 + 0.03 * r;
+// Surface brightness of gas at T seen shifted by g. The hue is a blackbody's
+// at gT; the brightness climbs more gently than its T⁴, or the inner disk
+// would leave the rest black.
+vec3 shine(float T, float g) {
+    float g2 = g * g;
+    return blackbody(T * g) * pow(T * 1e-4, 1.05) * g2 * g2;
+}
+
+// The same for the star and the stream it becomes, gentler still: the gas
+// cools eightfold on its way out, and has to be seen all the way.
+vec3 glow(float T, float g) {
+    float g2 = g * g;
+    return blackbody(T * g) * pow(T * 1e-4, 0.3) * g2 * g2;
 }
 
 // The raster through a cubic B-spline, in four taps. Its texels are wider than
 // the stream is, and read straight between them, a stream lying at an angle
 // to the grid came out in steps: stripes all the way across it.
-vec4 smoothDebris(vec2 uv) {
-    vec2 size = vec2(textureSize(uDebris, 0));
+vec4 smoothly(sampler2D map, vec2 uv) {
+    vec2 size = vec2(textureSize(map, 0));
     vec2 p = uv * size - 0.5;
     vec2 f = fract(p);
     p -= f;
@@ -1466,87 +1785,197 @@ vec4 smoothDebris(vec2 uv) {
     vec2 g1 = 1.0 - g0;
     vec2 a = (p - 0.5 + w1 / g0) / size;
     vec2 b = (p + 1.5 + w3 / g1) / size;
-    return g0.y * (g0.x * textureLod(uDebris, a, 0.0) + g1.x * textureLod(uDebris, vec2(b.x, a.y), 0.0))
-        + g1.y * (g0.x * textureLod(uDebris, vec2(a.x, b.y), 0.0) + g1.x * textureLod(uDebris, b, 0.0));
+    return g0.y * (g0.x * textureLod(map, a, 0.0) + g1.x * textureLod(map, vec2(b.x, a.y), 0.0))
+        + g1.y * (g0.x * textureLod(map, vec2(a.x, b.y), 0.0) + g1.x * textureLod(map, b, 0.0));
 }
 
-// The debris's light and how much it blocks, over one step x0 → x1. Its
-// vertical profile is a Gaussian integrated exactly along the step (a coarse
-// step through a thin layer otherwise bands); its surface density,
-// temperature and velocity come from the raster, every raster texel or so
-// along the part of the step inside the layer.
-vec4 debris(vec3 x0, vec3 x1, vec3 dir) {
-    float reach = 4.0 * max(debrisH(length(x0.xy)), debrisH(length(x1.xy)));
-    if (min(x0.z, x1.z) > reach || max(x0.z, x1.z) < -reach) return vec4(0.0, 0.0, 0.0, 1.0);
-    // The part of the step inside the layer.
-    float dzAll = x1.z - x0.z;
-    float ta = 0.0, tb = 1.0;
-    if (abs(dzAll) > 1e-6) {
-        float t0 = (-reach - x0.z) / dzAll, t1 = (reach - x0.z) / dzAll;
-        ta = clamp(min(t0, t1), 0.0, 1.0);
-        tb = clamp(max(t0, t1), 0.0, 1.0);
+// Doppler shift and beaming (utils/tidalDisruption.js gives the velocity in
+// coordinate time; the frame at rest here runs slow by √(1 − 2/r)), and the
+// gravitational redshift climbing out.
+float shift(vec2 vel, float r, vec3 dir) {
+    float lapse = sqrt(max(1.0 - 2.0 / r, 1e-3));
+    vec2 beta = vel / lapse;
+    float b2 = min(dot(beta, beta), 0.9);
+    float g = lapse * sqrt(1.0 - b2) / (1.0 - dot(beta, dir.xy));
+    return clamp(g, 0.05, 4.0);
+}
+
+// How much of a Gaussian layer's column the stretch a → a + d crosses.
+float through(float az, float dz, float ds, float H) {
+    return abs(dz) > 1e-3 * H
+        ? ds / abs(dz) * 0.5 * abs(erfApprox((az + dz) / H) - erfApprox(az / H))
+        : ds * exp(-az * az / (H * H)) / (1.7724539 * H);
+}
+
+// Which ring of the leaning disk passes through m: its ln r, as the texture's u.
+vec4 diskAt(vec2 m, float r, out float lean) {
+    vec4 d = textureLod(uDisk, vec2((log(r) - uDiskLogR.x) * uDiskLogR.y, 0.5), 0.0);
+    lean = clamp((m.x * d.z + m.y * d.w) / r, -0.6, 0.6);
+    return textureLod(uDisk, vec2((log(r * (1.0 + lean)) - uDiskLogR.x) * uDiskLogR.y, 0.5), 0.0);
+}
+
+// What a pixel covers of a map laid out in angle × ln r round the hole, at m: a
+// long thin patch of the plane, seen at a slant. Handed to textureGrad, so that
+// fine rings average out there instead of beating against the pixels.
+void footprint(vec2 m, float r, vec3 dir, int turns, out vec2 du, out vec2 dv) {
+    // Wider in the pictures bent all the way round, which are squeezed thin.
+    float px = length(uCamPos - vec3(m, 0.0)) * uPixelAngle * (turns > 0 ? 12.0 : 1.5);
+    vec2 n = dir.xy / max(length(dir.xy), 1e-4);
+    vec2 far = n * px / max(abs(dir.z), 0.03), side = vec2(-n.y, n.x) * px;
+    du = vec2((m.x * far.y - m.y * far.x) / 6.2831853, dot(m, far) * uMapLogR.y) / (r * r);
+    dv = vec2((m.x * side.y - m.y * side.x) / 6.2831853, dot(m, side) * uMapLogR.y) / (r * r);
+}
+
+// The gas where a ray crosses its plane, at m: its light (rgb) and what it lets
+// through (a). The layers are thin, so where the ray goes through the middle is
+// what it sees, and that point is exact: stepping through a thin layer instead
+// met the fine threads in it at whatever points the steps fell on, and the
+// picture rippled.
+vec4 plane(vec2 m, float r, vec3 dir, int turns) {
+    float slant = 1.0 / max(abs(dir.z), 0.16);
+    float lr = log(r);
+    float phi = atan(m.y, m.x);
+    float tauS = 0.0, tauD = 0.0, tauF = 0.0;
+    vec3 light = vec3(0.0);
+
+    // ── the disk ──
+    if (uDiskOn > 0.0 && r > 4.5) {
+        float lean;
+        vec4 d = diskAt(m, r, lean);
+        float base = uDiskKappa * d.x * slant * smoothstep(5.2, 6.8, r) * (1.0 - 0.7 * lean);
+        if (base > 1e-4) {
+            float om = 1.0 / (r * sqrt(r));
+            float v = (lr - uMapLogR.x) * uMapLogR.y;
+            vec2 du, dv;
+            footprint(m, r, dir, turns, du, dv);
+            vec4 t1 = textureGrad(uDiskMap, vec2((phi - om * uWind.x) / 6.2831853, v), du, dv);
+            vec4 t2 = textureGrad(uDiskMap, vec2((phi - om * uWind.y) / 6.2831853, v), du, dv);
+            // What turns too far in one frame to be seen smears into its ring.
+            float gas = mix(mix(0.55, t1.b, 0.4), mix(t1.r, t2.g, uWind.z), exp(-sq(om * uBlur * 1.4)));
+            tauD = base * (0.3 + 1.7 * gas * gas);
+            vec2 vel = vec2(-m.y, m.x) / r * inversesqrt(r);
+            light += tauD * shine(d.y * (0.8 + 0.4 * gas), shift(vel, r, dir)) * uDiskGain * (0.16 + 1.7 * gas * sqrt(gas));
+        }
     }
-    vec3 a0 = mix(x0, x1, ta), a1 = mix(x0, x1, tb);
-    float len = length(a1 - a0);
-    float rm = length(0.5 * (a0.xy + a1.xy));
-    int n = int(clamp(ceil(len / (0.035 * rm + 0.25)), 1.0, 24.0));
-    vec3 col = vec3(0.0);
-    float trans = 1.0;
-    vec3 step1 = (a1 - a0) / float(n);
-    float ds = len / float(n);
-    for (int k = 0; k < 24; k++) {
-        if (k >= n || trans < 0.004) break;
-        vec3 a = a0 + float(k) * step1;
-        vec3 m = a + 0.5 * step1;
-        float r = length(m.xy);
-        if (r < 2.0) continue;
-        float u = (log(r) - uLogR.x) / (uLogR.y - uLogR.x);
-        if (u <= 0.0 || u >= 1.0) continue;
+
+    float buried = exp(-1.5 * tauD);
+
+    // ── the stream ──
+    float round = phi - uTurn.x;
+    round -= 6.2831853 * floor(round / 6.2831853 + 0.5);
+    vec2 at = vec2((lr - uLogR.x) / (uLogR.y - uLogR.x), round / uTurn.y + 0.5);
+    vec2 atPuff = vec2((lr - uPuffLogR.x) / (uPuffLogR.y - uPuffLogR.x), phi / 6.2831853 + 0.5);
+    if (atPuff.x > 0.0 && atPuff.x < 1.0) {
+        vec4 near = at.x > 0.0 && at.x < 1.0 && abs(at.y - 0.5) <= 0.5 ? textureLod(uDebris, at, 0.0) : vec4(0.0);
         // Most of the plane is empty: look before working anything out.
-        vec2 at = vec2(u, atan(m.y, m.x) / 6.2831853 + 0.5);
-        if (textureLod(uDebris, at, 0.0).r < 1e-9) continue;
-        vec4 tex = smoothDebris(at);
-        float sig = max(tex.r, 1e-9);
-        float H = debrisH(r);
-        float lineInt = abs(step1.z) > 1e-3 * H
-            ? ds / abs(step1.z) * H * 0.8862269 * abs(erfApprox((a.z + step1.z) / H) - erfApprox(a.z / H))
-            : ds * exp(-m.z * m.z / (H * H));
-        if (lineInt < 1e-5) continue;
-        float T = tex.g / sig;
-        vec2 vel = tex.ba / sig;
-        // What fraction of the layer's column this stretch crosses.
-        // Rays are let go at uEscape: fade the debris out short of there, or it
-        // ends at a hard edge wherever their last steps happened to stop.
-        float col1 = sig * lineInt / (1.7724539 * H) * (1.0 - smoothstep(0.85, 1.0, r / uEscape));
-        float alpha = 1.0 - exp(-uKappa * col1);
-        // Doppler shift and beaming (utils/tidalDisruption.js gives the
-        // velocity in coordinate time; the frame at rest here runs slow by
-        // √(1 − 2/r)), and the gravitational redshift climbing out.
-        float lapse = sqrt(max(1.0 - 2.0 / r, 1e-3));
-        vec2 beta = vel / lapse;
-        float b2 = min(dot(beta, beta), 0.9);
-        float gam = inversesqrt(1.0 - b2);
-        float g = lapse / (gam * (1.0 - dot(vec3(beta, 0.0), dir)));
-        g = clamp(g, 0.05, 4.0);
-        float g2 = g * g;
-        vec3 S = blackbody(T * g) * pow(T / 10000.0, 0.9) * g2 * g2 * uDebrisGain;
-        col += trans * S * alpha;
-        trans *= 1.0 - alpha;
+        if (near.r > 1e-9) {
+            vec4 tex = smoothly(uDebris, at);
+            float sig = max(tex.r, 1e-9);
+            float T = tex.g / sig;
+            float thread = 1.0, tube = 1.0, across = 0.0, sureOf = 0.0;
+            if (uThreads > 0.5) {
+                vec4 from = smoothly(uFrom, at) / sig;
+                // Two streams in one texel: the average came from nowhere.
+                float mixed = from.z - from.x * from.x - 0.003 * from.y * from.y;
+                float sure = 1.0 - smoothstep(3e-4, 1.4e-3, mixed);
+                across = from.y;
+                sureOf = sure;
+                // Smooth at first, like the star; the threads come out as it is drawn,
+                // long for its width from the start, however stubby it still is.
+                float f = mix(0.55, textureLod(uFilaments, vec2(from.x * mix(0.12, 1.0, uDrawn.y), from.y * 0.5 + 0.5), 0.0).r, uDrawn.x * (1.0 - 0.75 * uDrawn.z));
+                // Frayed at the edges, where threads part from the rest.
+                float edge = uDrawn.y * smoothstep(0.5, 1.0, abs(from.y));
+                // Round in section: hottest down the middle, darker to its limbs.
+                float limb = max(1.0 - 0.92 * from.y * from.y, 0.05);
+                tube = mix(1.0, mix(limb, sqrt(limb), uDrawn.y), sure);
+                thread = mix(1.0, (0.3 + 1.5 * f) * (1.0 - 0.9 * edge * smoothstep(0.6, 0.1, f)), sure);
+            }
+            // Rays are let go at uEscape: fade the debris out short of there, or it
+            // ends at a hard edge wherever their last steps happened to stop.
+            // Its edge is where its outermost gas is, which is smooth: the raster's own
+            // last texels, this opaque, stood out as steps.
+            float edged = uThreads > 0.5 ? mix(1.0, 1.0 - smoothstep(0.78, 0.97, abs(across)), sureOf) : 1.0;
+            tauS = uKappa * sig * thread * slant * edged * (1.0 - smoothstep(0.85, 1.0, r / uEscape));
+            // Inside the disk, the disk is what is seen.
+            tauS *= buried;
+            light += tauS * glow(T * (0.62 + 0.3 * tube + 0.12 * thread), shift(tex.ba / sig, r, dir)) * uDebrisGain * mix(0.5, 1.0, uDrawn.x) * (0.3 + 0.7 * thread) * tube;
+        }
+        if (uThreads > 0.5 && textureLod(uPuffs, atPuff, 0.0).r > 1e-10) {
+            vec4 p = smoothly(uPuffs, atPuff);
+            float sig = max(p.r, 1e-10), om = 1.0 / (r * sqrt(r));
+            // Shocked gas is as stirred as the disk it is about to join.
+            float s = textureLod(uDiskMap, vec2((phi - om * uWind.x) / 6.2831853, (lr - uMapLogR.x) * uMapLogR.y), 1.0).r;
+            float s2 = textureLod(uDiskMap, vec2((phi - om * uWind.y) / 6.2831853, (lr - uMapLogR.x) * uMapLogR.y), 1.0).g;
+            s = mix(0.45, mix(s, s2, uWind.z), exp(-sq(om * uBlur * 1.4)));
+            float tauP = 0.12 * uKappa * sig * slant * (0.15 + 2.2 * s * s) * buried;
+            tauS += tauP;
+            light += tauP * glow(p.g / sig, shift(p.ba / sig, r, dir)) * uDebrisGain * (0.475 + 0.98 * s);
+        }
     }
-    return vec4(col, trans);
+
+    // ── what the collision threw off, streaming away along the plane ──
+    if (uFan.x > 0.0) {
+        vec2 q = m - uFlash.xy;
+        float dist = length(q), far = uFan.y * uFan.z;
+        if (dist < far) {
+            vec2 n = q / max(dist, 1e-3);
+            float past = textureLod(uPast, vec2(dist / far, 0.5), 0.0).r;
+            // Streaks flying straight out: noise over which way, drawn out along the way.
+            float streak = textureLod(uFilaments, vec2((dist / far - uFanFlow) * 0.14, 0.5 + 0.31 * n.y + 0.14 * n.x), 0.0).r;
+            float cool = pow(uFlash.w / (dist + uFlash.w), 0.5);
+            tauF = 0.55 * past * cool * cool * (0.06 + 1.7 * streak * streak) * (1.0 - smoothstep(0.35, 1.0, dist / far));
+            light += tauF * shine(34000.0 * cool, 1.0) * 0.5;
+        }
+    }
+    float tau = tauS + tauD + tauF;
+    if (tau < 1e-5) return vec4(0.0, 0.0, 0.0, 1.0);
+    float keep = exp(-tau);
+    return vec4(light / tau * (1.0 - keep), keep);
 }
 
-// The star while whole: an ellipsoid stretched along uStarAxis. The step
-// x0 → x1 is a straight segment, so where it enters the ellipsoid is a
-// quadratic in the step's fraction; -1 if it doesn't.
+// Soft light off the disk's faces and the cloud round the collision, over one
+// step x0 → x1. Both are smooth, so one sample a step is enough: the disk's
+// layer is integrated exactly up and down (a coarse step through a thin layer
+// otherwise bands), and the cloud's 1/d² exactly along the step.
+vec4 haze(vec3 x0, vec3 x1, vec3 dir) {
+    vec3 col = vec3(0.0);
+    float tau = 0.0;
+    vec3 d = x1 - x0;
+    float len = length(d);
+    // Where it comes nearest the disk's plane, so what it finds doesn't hang on
+    // where the steps happen to fall.
+    vec3 m = x0 + d * (abs(d.z) > 1e-6 ? clamp(-x0.z / d.z, 0.0, 1.0) : 0.5);
+    float r = length(m.xy);
+    if (uDiskOn > 0.0 && r > 4.0) {
+        float H = 0.06 * r;
+        if (min(abs(x0.z), abs(x1.z)) < 2.2 * H || x0.z * x1.z < 0.0) {
+            vec4 dk = textureLod(uDisk, vec2((log(r) - uDiskLogR.x) * uDiskLogR.y, 0.5), 0.0);
+            tau = 0.05 * uDiskKappa * dk.x * through(x0.z, d.z, len, H) * smoothstep(4.6, 7.5, r);
+            col = (1.0 - exp(-tau)) * shine(dk.y, shift(vec2(-m.y, m.x) / r * inversesqrt(r), r, dir)) * uDiskGain * 0.8;
+        }
+    }
+    if (uFan.x > 0.0) {
+        vec3 q0 = x0 - vec3(uFlash.xy, 0.0), u = d / max(len, 1e-6);
+        float s0 = dot(q0, u);
+        float b2 = max(dot(q0, q0) - s0 * s0, 0.0);
+        float core = uFlash.w * 0.32;
+        float B = sqrt(b2 + core * core);
+        float a = (atan((s0 + len) / B) - atan(s0 / B)) / B * core;
+        // A tight, white-hot knot in a faint wider cloud (Lu & Bonnerot 2020 find
+        // it close to round): steeper than 1/d² so it stays where it is.
+        float fall = core * core / (b2 + core * core);
+        col += blackbody(32000.0) * uFlash.z * a * (2.4 * fall + 0.05 * sqrt(fall));
+    }
+    return vec4(col, exp(-tau));
+}
+
+// The star while whole: an ellipsoid. The step x0 → x1 is a straight segment,
+// so where it enters is a quadratic in the step's fraction; -1 if it doesn't.
+vec3 starSpace(vec3 p) {
+    return vec3(dot(p, uStarAxis), dot(p, vec3(-uStarAxis.y, uStarAxis.x, 0.0)), p.z) / uStarSize;
+}
 float hitStar(vec3 x0, vec3 x1) {
-    float R = uStar.w;
-    float along = R * uStarStretch;
-    float across = R / sqrt(uStarStretch);
-    vec3 p0 = x0 - uStar.xyz, d = x1 - x0;
-    // Into the ellipsoid's own coordinates, where it is a unit sphere.
-    vec3 q0 = (p0 - dot(p0, uStarAxis) * uStarAxis) / across + uStarAxis * dot(p0, uStarAxis) / along;
-    vec3 qd = (d - dot(d, uStarAxis) * uStarAxis) / across + uStarAxis * dot(d, uStarAxis) / along;
+    vec3 q0 = starSpace(x0 - uStar.xyz), qd = starSpace(x1 - x0);
     float A = dot(qd, qd), B = dot(q0, qd), C = dot(q0, q0) - 1.0;
     float disc = B * B - A * C;
     if (disc < 0.0 || A < 1e-12) return -1.0;
@@ -1554,20 +1983,17 @@ float hitStar(vec3 x0, vec3 x1) {
     return t >= 0.0 && t <= 1.0 ? t : (C < 0.0 ? 0.0 : -1.0);
 }
 
-void main() {
-    vec3 n = primaryRay();
-    vec3 x = uCamPos;
-    vec3 col = vec3(0.0);
-    float trans = 1.0;
-    bool escaped = false;
-    float glowBest = 1e9;
+vec3 rayAt(vec2 px) {
+    vec2 ndc = (px / uResolution) * 2.0 - 1.0;
+    ndc.x *= uResolution.x / uResolution.y;
+    return normalize(uCamFwd + uTanHalfFov * (ndc.x * uCamRight + ndc.y * uCamUp));
+}
 
-    // Round a hole that doesn't spin a ray stays in one plane, where w = 1/r
-    // against the angle φ it has swept is w'' = 3w² − w, exactly
-    // (utils/kerr.js traceMino() at a = 0, with J times its clock for φ).
-    float r0 = length(x);
-    vec3 e1 = x / r0;
-    // The ray's direction in Kerr–Schild coordinates: launch() at a = 0.
+// 1/b² of the ray, b its aim's distance from the hole; and what it needs to set off.
+float launch(vec3 n, out vec3 e1, out vec3 e2, out float w, out float dw) {
+    float r0 = length(uCamPos);
+    e1 = uCamPos / r0;
+    // The ray's direction in Kerr–Schild coordinates: kerr.js launch() at a = 0.
     float ln = dot(e1, n);
     float f = 2.0 / r0;
     float A = 1.0 - f * ln * ln;
@@ -1575,10 +2001,31 @@ void main() {
     float vr = k * ln - f * (1.0 + k * ln);
     vec3 side = n - ln * e1;
     float sl = max(length(side), 1e-5);
-    vec3 e2 = side / sl;
-    float w = 1.0 / r0;
-    float dw = -vr / (r0 * k * sl);
+    e2 = side / sl;
+    w = 1.0 / r0;
+    dw = -vr / (r0 * k * sl);
+    return dw * dw + w * w * (1.0 - 2.0 * w);
+}
+
+vec3 trace(vec3 n) {
+    vec3 x = uCamPos;
+    vec3 col = vec3(0.0);
+    float trans = 1.0;
+    bool escaped = false;
+    vec2 glowBest = vec2(1e9, 0.0);
+
+    // Round a hole that doesn't spin a ray stays in one plane, where w = 1/r
+    // against the angle φ it has swept is w'' = 3w² − w, exactly
+    // (utils/kerr.js traceMino() at a = 0, with J times its clock for φ).
+    vec3 e1, e2;
+    float w, dw;
+    launch(n, e1, e2, w, dw);
     float phi = 0.0;
+    // Its plane goes through the hole, so it meets the equator, where the gas
+    // is, at angles known from the start: half a turn apart.
+    float next = atan(-e1.z, e2.z);
+    if (next <= 1e-4) next += 3.14159265;
+    int turns = 0;
 
     for (int i = 0; i < MAX_STEPS; i++) {
         if (i >= uMaxSteps) { escaped = true; break; }
@@ -1587,6 +2034,7 @@ void main() {
 
         // Never so long that a ray aimed straight at the hole skips it.
         float h = min(uStepScale / (1.0 + 2.0 * w), (0.4 * w + 0.004) / abs(dw));
+        float was = w, dwas = dw * h;
         float f1 = w * (3.0 * w - 1.0);
         float w2 = w + 0.5 * h * dw + 0.125 * h * h * f1;
         float f2 = w2 * (3.0 * w2 - 1.0);
@@ -1598,37 +2046,82 @@ void main() {
         vec3 xn = (cos(phi) * e1 + sin(phi) * e2) / max(w, 2e-4);
         vec3 dir = normalize(x - xn);
 
-        vec4 d = debris(x, xn, dir);
-        col += trans * d.rgb;
-        trans *= d.a;
-
         if (uStarFade > 0.0) {
-            // How close the ray comes to the star: a white dwarf is a few
-            // pixels across here, so it gets a glow to be seen by.
+            // How close the ray comes to the star, in its own radii: it gets a
+            // tight glare, since a point of light this hot would.
             vec3 sd = xn - x;
-            float sl = clamp(dot(uStar.xyz - x, sd) / max(dot(sd, sd), 1e-9), 0.0, 1.0);
-            glowBest = min(glowBest, length(x + sl * sd - uStar.xyz));
+            vec3 s0 = starSpace(x - uStar.xyz), s1 = starSpace(sd);
+            float near = length(s0 + clamp(-dot(s0, s1) / max(dot(s1, s1), 1e-12), 0.0, 1.0) * s1);
+            if (near < glowBest.x) glowBest = vec2(near, trans);
             float th = hitStar(x, xn);
             if (th >= 0.0) {
-                vec3 hp = mix(x, xn, th) - uStar.xyz;
-                float mu = clamp(dot(normalize(hp), dir), 0.0, 1.0);
-                col += trans * uStarFade * blackbody(uStarTemp) * (0.5 + 0.5 * mu) * 6.0;
+                vec3 q = starSpace(mix(x, xn, th) - uStar.xyz);
+                vec3 nw = normalize(q.x / uStarSize.x * uStarAxis + q.y / uStarSize.y * vec3(-uStarAxis.y, uStarAxis.x, 0.0)
+                    + vec3(0.0, 0.0, q.z / uStarSize.z));
+                float mu = clamp(dot(nw, dir), 0.0, 1.0);
+                // Limb darkening, quadratic, as a hot white dwarf's; redder there too.
+                float limb = 1.0 - 0.55 * (1.0 - mu) - 0.2 * sq(1.0 - mu);
+                float face = textureLod(uStarMap, q, 0.0).r;
+                float T = uStarTemp * mix(0.8, 1.0, limb) * (0.86 + 0.28 * face);
+                col += trans * uStarFade * glow(T, 1.0) * uDebrisGain * 0.8 * limb * (0.55 + 0.9 * face);
                 trans *= 1.0 - uStarFade;
                 if (trans < 0.004) break;
             }
+        }
+        if (uDiskOn + uFan.x > 0.0) {
+            vec4 g = haze(x, xn, dir);
+            col += trans * g.rgb;
+            trans *= g.a;
+        }
+        if (phi >= next) {
+            // 1/r there, on the cubic through the step's ends.
+            float t = clamp((next - phi + h) / h, 0.0, 1.0);
+            float dnow = dw * h, gap = w - was;
+            float wc = was + t * (dwas + t * (3.0 * gap - 2.0 * dwas - dnow + t * (dwas + dnow - 2.0 * gap)));
+            float dwc = (dwas + t * (2.0 * (3.0 * gap - 2.0 * dwas - dnow) + t * 3.0 * (dwas + dnow - 2.0 * gap))) / h;
+            if (wc > 2e-4 && wc < 0.49) {
+                float c = cos(next), sn = sin(next);
+                vec3 out1 = c * e1 + sn * e2;
+                vec4 g = plane(out1.xy / wc, 1.0 / wc, normalize(out1 * dwc - (c * e2 - sn * e1) * wc), turns);
+                col += trans * g.rgb;
+                trans *= g.a;
+            }
+            next += 3.14159265;
+            turns++;
         }
         if (trans < 0.004) break;
         x = xn;
     }
 
     if (uStarFade > 0.0) {
-        float gR = uStar.w * 5.0;
-        col += uStarFade * blackbody(uStarTemp) * 0.5 * exp(-glowBest * glowBest / (gR * gR));
+        float q = max(glowBest.x - 1.0, 0.0);
+        col += uStarFade * glowBest.y * blackbody(uStarTemp) * (0.3 * exp(-q * 5.0) + 0.05 * exp(-q * 1.1));
     }
     if (escaped && trans > 0.004) {
         // The rest of the way out to w = 0, all but harmonic from here.
         phi += atan(w, -dw);
         col += trans * sky(cos(phi) * e1 + sin(phi) * e2);
+    }
+    return col;
+}
+
+void main() {
+    vec3 e1, e2;
+    float w, dw;
+    vec3 n = rayAt(gl_FragCoord.xy);
+    float b = inversesqrt(max(launch(n, e1, e2, w, dw), 1e-12));
+    vec3 col = trace(n);
+    // The photon ring: every turn a ray makes round the hole squeezes the
+    // picture by e^π, so the second image of the disk is thinner than a pixel
+    // and one ray per pixel catches it in dots. Where a pixel straddles it,
+    // average several across it.
+    float per = length(uCamPos) * uPixelAngle;
+    if (abs(b - B_CRIT - 0.4 * per) < 2.0 * per) {
+        // Straight away from the hole on the screen.
+        vec2 out2 = vec2(dot(e2, uCamRight), dot(e2, uCamUp));
+        out2 /= max(length(out2), 1e-5);
+        for (int k = 0; k < 5; k++) col += trace(rayAt(gl_FragCoord.xy + out2 * ((float(k) + 0.5) / 5.0 - 0.5)));
+        col /= 6.0;
     }
     outColor = vec4(sane(col), 1.0);
 }

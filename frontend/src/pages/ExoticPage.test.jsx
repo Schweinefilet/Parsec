@@ -87,6 +87,23 @@ describe('ExoticPage', () => {
         expect(screen.getByRole('button', { name: 'Start again' })).toBeInTheDocument();
     });
 
+    it('opens WR 104 in the mid-infrared, and says that is a prediction, with Keck’s view a press away', () => {
+        at('/exotic/wr104');
+        fireEvent.click(screen.getByRole('button', { name: 'Scene settings' }));
+        for (const name of ['The whole spiral', 'Engine room', 'Pull back']) expect(screen.getByRole('button', { name })).toBeInTheDocument();
+        const mid = screen.getByRole('button', { name: 'Mid-infrared' }), keck = screen.getByRole('button', { name: 'Keck, 2.2 µm' });
+        expect(mid).toHaveAttribute('aria-pressed', 'true');
+        expect(screen.getByText(/A model’s prediction, not a photograph/)).toBeInTheDocument();
+        fireEvent.click(keck);
+        expect(keck).toHaveAttribute('aria-pressed', 'true');
+        expect(screen.queryByText(/A model’s prediction, not a photograph/)).not.toBeInTheDocument();
+        // The shots that need one or the other bring it with them.
+        fireEvent.click(screen.getByRole('button', { name: 'The whole spiral' }));
+        expect(mid).toHaveAttribute('aria-pressed', 'true');
+        fireEvent.click(screen.getByRole('button', { name: 'As Keck sees it' }));
+        expect(keck).toHaveAttribute('aria-pressed', 'true');
+    });
+
     it('closes its settings on Escape, and says which shot is on', () => {
         at('/exotic/wormhole');
         const tab = screen.getByRole('button', { name: 'Scene settings' });

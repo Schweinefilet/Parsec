@@ -38,7 +38,8 @@ npm run build    # static bundle in frontend/dist
   in `utils/gargantuaShaders.js` (`MINO_GLSL`). The others are each a shader in
   `utils/exoticShaders.js` mirroring its own physics module: a wormhole
   (`wormhole.js`), a binary black hole (`binaryHole.js`), a tidal disruption
-  (`tidalDisruption.js` + `debrisRaster.js`) and WR 104 (`pinwheel.js`),
+  (`tidalDisruption.js` + `viscousDisk.js`, drawn by `debrisGpu.js` or
+  `debrisRaster.js`, its camera and clock in `tdeDirector.js`) and WR 104 (`pinwheel.js`),
   with a neutron star (`neutronStar.js`), a Roche-lobe binary (`roche.js`),
   the Ring Nebula (`planetaryNebula.js`) and HL Tau
   (`protoplanetaryDisk.js`) built but stashed out of the picker (`STASHED_EXOTIC`
